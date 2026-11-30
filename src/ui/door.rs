@@ -47,6 +47,9 @@ impl State {
     /// A carrier's request is answered here, and a carrier that hung up takes its origin with it here. `poll`
     /// calls this between frames and a test calls it directly, so "what a job means" is one function rather
     /// than a habit repeated wherever a queue is drained. `true` when a pixel moved.
+    ///
+    /// `Job` is the unix queue's carrier frame, so this half is gated. The request it carries is not:
+    /// `answer_request` below is the one vocabulary every platform compiles (#338).
     pub fn answer(&mut self, job: crate::control::Job) -> bool {
         match &job {
             crate::control::Job::Request { request, hand, .. } => {
@@ -57,7 +60,9 @@ impl State {
             crate::control::Job::Departed { origin } => self.let_go(origin),
         }
     }
+}
 
+impl State {
     /// **One request, answered against the wall** (#202): the authority's whole vocabulary, in one function.
     ///
     /// A wall's loop and a viewer's session both come here, so there is one place that decides what a request
