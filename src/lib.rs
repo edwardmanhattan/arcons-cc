@@ -13,6 +13,10 @@
 
 pub mod config;
 pub mod control;
+// **The exchange corpus is recorded through the unix socket's session loop** (#224, #338). A Windows
+// build keeps the wire vocabulary and the door; it has no carrier to record through, so the module
+// that needs the carrier is behind the same boundary as the carrier.
+#[cfg(unix)]
 pub mod corpus;
 pub mod data;
 pub mod live;

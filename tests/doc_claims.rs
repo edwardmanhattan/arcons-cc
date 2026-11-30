@@ -463,6 +463,40 @@ fn the_map_matrix_covers_only_targets_the_engine_accepts() {
     }
 }
 
+/// **A Windows build keeps the vocabulary, not the carrier** (#338). The last Windows break was two
+/// portable things reaching for unix-only modules unconditionally: the corpus imports `control::Job`
+/// and `control::server`, and the door's request answerer lived in the same `cfg(unix)` block as the
+/// job answerer. The portability document promises the first half stays compiled everywhere; these
+/// three lines are where the boundary is drawn, so a drift fails here and not in CI's `check` job.
+#[test]
+fn the_windows_boundary_keeps_the_vocabulary_and_gates_the_carrier() {
+    let lib = read("src/lib.rs");
+    assert!(
+        lib.contains("#[cfg(unix)]\npub mod corpus;"),
+        "src/lib.rs must gate `corpus`: it records through the unix session loop (#224), and a \
+         Windows build has no carrier to record through (#338)"
+    );
+
+    let ui = read("src/ui/mod.rs");
+    assert!(
+        ui.contains("\npub mod devices;"),
+        "src/ui/mod.rs must compile `devices` on every platform: the file, its path and the State \
+         methods are portable even where no socket can pair a phone (#338)"
+    );
+    assert!(
+        !ui.contains("#[cfg(unix)]\npub mod devices;"),
+        "src/ui/mod.rs gates `devices` again: a portable file is behind the carrier's boundary (#338)"
+    );
+
+    let door = read("src/ui/door.rs");
+    assert!(
+        door.contains("#[cfg(unix)]\nimpl State {")
+            && door.contains("\nimpl State {\n    /// **One request, answered against the wall**"),
+        "src/ui/door.rs must split `answer` (a unix Job) from `answer_request` (the vocabulary every \
+         platform compiles): the authority calls the latter on Windows (#338)"
+    );
+}
+
 /// The wall's binary and the gate's captures are built by different routes, and #26 is why: the local
 /// C++ checkout at `-O2` crashes on the first map frame, so the wall takes upstream's amalgam.
 ///

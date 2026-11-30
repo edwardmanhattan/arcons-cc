@@ -18,7 +18,9 @@
 //! Without `--features map` the map element is absent and the panel says so: the engine is optional
 //! so the gate stays free of C++ and of a network. `--probe-map` is the headless witness.
 
-#[cfg(unix)]
+// The devices **file** and the `State` methods that read and write it are portable (#338): a
+// Windows wall cannot pair over a unix socket, but it can still hold a list of names and hashes and
+// answer `--self-check` honestly. Only the carrier is platform-bound.
 pub mod devices;
 mod door;
 pub mod filter;
