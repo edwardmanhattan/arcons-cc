@@ -238,6 +238,40 @@ run while every check in the repo stayed green (they all use debug builds).
 Frame cost with this binary, warm, 1080p, render plus RGBA readback: **42.5 ms median** (30.9 ms at
 720p). Debug is 65.2 / 45.5 ms — `docs/research/map-engines.md` has both rows.
 
+### The packages CI builds
+
+An operator does not have to build anything. The `debian` job in `.github/workflows/ci.yml` runs
+`scripts/build-debian.sh` and attaches what it made to the run: a tarball and a `.deb` for **each**
+application — the wall (`arcons-cc`) and the desk (`arcons-desk`, the binary is `/usr/bin/desk`).
+Download them from the run's *Artifacts*; the run's summary carries the sha256 of each file.
+
+The job runs on `main` and on demand, not on every pull request:
+
+```sh
+gh workflow run ci.yml --ref main          # or a branch: --ref <branch>
+gh run watch                               # then Artifacts → arcons-debian-x86_64
+```
+
+`ubuntu-22.04` builds them, and that is the version promise: what a binary links against is the
+runner's glibc (2.35 on 22.04), so the packages start on **Debian 12** and later. `ubuntu-latest`
+(2.39) would have made them Debian 13 only.
+
+```sh
+sudo apt install ./arcons-cc_0.1.0_amd64.deb     # or: dpkg -i, then apt-get -f install
+arcons-cc --self-check; echo $?
+```
+
+The `.deb` declares the libraries it links (read off `ldd` at build time, in the runner's own package
+names) plus `libvulkan1`, which MapLibre loads at run time and which therefore appears in no `NEEDED`
+entry. The Vulkan **driver** is a `Recommends: mesa-vulkan-drivers`, so a machine without one installs
+the package and reports what is missing rather than refusing to. `--self-check`'s `map seed` row asks
+about the **source tree's** `assets/` path, which an installed binary does not have — the map still
+draws the offline seed, because it is `include_bytes!`d into the binary. That row is a wart, not a
+package problem.
+
+The phone is not packaged here: an APK is an artefact of `phone-android`, and an iOS bundle needs a
+Mac (`docs/verification.md`).
+
 ## 7. What the startup should say
 
 ```
