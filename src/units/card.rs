@@ -304,6 +304,7 @@ mod tests {
             previous: None,
             travel: None,
             age_at_receipt: if fresh { 2.0 } else { 3.0 * 3600.0 },
+            reported_age_seconds: if fresh { 2.0 } else { 3.0 * 3600.0 },
             receipt: Instant::now(),
             backfilled: false,
             manual: false,

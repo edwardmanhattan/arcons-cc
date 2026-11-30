@@ -117,6 +117,65 @@ fn place_one(
     })
 }
 
+/// One hull's predicted position, in the frame's own pixels.
+///
+/// A ghost carries no hit target, provenance, course or accuracy: it is a **Derived** position
+/// (`INV-13`), and the only thing it borrows from its hull is the mark it is drawn as. It is never
+/// handed to `layer`'s press handler.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedGhost {
+    pub id_unit: i64,
+    pub x: f64,
+    pub y: f64,
+    /// The hull's own mark — its symbol or its picture, at its own size and rotation.
+    pub mark: crate::units::mark::Mark,
+    /// Words for what this is, for assistive technology: a prediction is not the fix.
+    pub label: String,
+}
+
+/// Project one ghost per hull that has a right to one, in this pane's frame.
+///
+/// Everything that would disqualify a hull is asked of the prediction itself (no fix, no measured
+/// speed or course, a backfilled fix, `INV-01`/`02`/`03`/`13`), so there is no second list of
+/// exceptions here. The pane's filter is the placement's, as it is for real markers (#112).
+pub fn place_ghosts(
+    picture: &crate::units::Picture,
+    frame: &Rendered,
+    filter: &crate::ui::filter::Filter,
+    stale_after: std::time::Duration,
+    range: crate::units::mark::Range,
+    sizes: &dyn Fn(i64) -> Option<crate::units::mark::Size>,
+) -> Vec<PlacedGhost> {
+    if filter.hides_hulls() {
+        return Vec::new();
+    }
+    picture
+        .units()
+        .iter()
+        .filter_map(|unit| {
+            let at = crate::units::prediction::at(unit, stale_after)?;
+            let predicted = crate::units::prediction::predict(unit, at)?;
+            let (x, y) = frame.project(predicted.lat, predicted.lon);
+            // **A ghost on top of its fix is not drawn** (INV-12). Compare against the fix's own
+            // projection, not a drawn interpolation: the fix is a fact this pane's frame can
+            // project, while a glide is local state a viewer rebuilding a scene cannot reproduce.
+            let fix = unit.position?;
+            let (fx, fy) = frame.project(fix.lat, fix.lon);
+            let apart = ((x - fx).powi(2) + (y - fy).powi(2)).sqrt();
+            if apart < f64::from(tokens::GHOST_MIN_PX) {
+                return None;
+            }
+            Some(PlacedGhost {
+                id_unit: unit.unit.id_unit,
+                x,
+                y,
+                mark: crate::units::mark::mark(range, unit, frame, sizes(unit.unit.id_unit))?,
+                label: format!("predicted position of {}", unit.unit.name),
+            })
+        })
+        .collect()
+}
+
 /// The marker layer, sized to the frame and drawn above it.
 ///
 /// `scale` converts the frame's device pixels into the points Rune lays out in: the frame is rendered
@@ -160,7 +219,7 @@ impl Pictures<'_> {
     ///
     /// **Not ready is not a failure**: a picture that has not arrived draws the symbol, because a hull
     /// that vanishes while its photograph downloads is worse than a hull drawn as what it is.
-    fn ready(&self, id_unit: i64) -> Option<rune::Image> {
+    pub(crate) fn ready(&self, id_unit: i64) -> Option<rune::Image> {
         self.images
             .get(&id_unit)
             .filter(|image| image.is_ready())
@@ -517,6 +576,136 @@ mod tests {
         assert_eq!(
             placed[0].label, "KRI 8, reported by Operator Sari for Commander Yani",
             "a screen reader hears who asserted the fix and whose report it claims to be"
+        );
+    }
+
+    /// The ghost is a second, derived position: projected by the same frame, but never written
+    /// into the fix or the mark's own placement (`INV-05`, `INV-13`).
+    #[test]
+    fn a_ghost_is_placed_where_the_prediction_says() {
+        let mut picture = Picture::default();
+        let mut moving = fix(-6.168, 106.862, 30.0, false);
+        moving.speed_kn = Some(20.0);
+        moving.course_deg = Some(90.0);
+        moving.received_at = Utc.with_ymd_and_hms(2026, 11, 6, 12, 0, 0).unwrap();
+        picture.replace_from_feed(&[entry(12, Some(moving))]);
+        let frame = frame();
+        let now = Instant::now();
+        let ghosts = place_ghosts(
+            &picture,
+            &frame,
+            &crate::ui::filter::Filter::default(),
+            std::time::Duration::from_secs(120),
+            crate::units::mark::Range::Symbol,
+            &|_| None,
+        );
+        assert_eq!(
+            ghosts.len(),
+            1,
+            "one moving hull, one prediction: {ghosts:?}"
+        );
+        let view = &picture.units()[0];
+        let at =
+            crate::units::prediction::at(view, std::time::Duration::from_secs(120)).expect("a fix");
+        let predicted = crate::units::prediction::predict(view, at).expect("a prediction");
+        let (x, y) = frame.project(predicted.lat, predicted.lon);
+        assert!(
+            (ghosts[0].x - x).abs() <= 1.0 && (ghosts[0].y - y).abs() <= 1.0,
+            "INV-04: the ghost projects against the pane's frame; got ({}, {}) vs ({x}, {y})",
+            ghosts[0].x,
+            ghosts[0].y
+        );
+        assert!(
+            ghosts[0].label.contains("predicted"),
+            "INV-13: a ghost says in words what it is: {:?}",
+            ghosts[0].label
+        );
+        let placed = place(
+            &picture,
+            &frame,
+            &crate::ui::filter::Filter::default(),
+            now,
+            std::time::Duration::from_secs(120),
+            crate::units::mark::Range::Symbol,
+            &|_| None,
+        );
+        assert_eq!(
+            ghosts[0].mark, placed[0].mark,
+            "the ghost borrows its own hull's mark; only its position is derived"
+        );
+    }
+
+    #[test]
+    fn no_hull_gets_a_ghost_it_has_no_right_to() {
+        // INV-13: absence, a reconstructed fix and a hull that never reported have no prediction.
+        // A measured zero speed is a measurement, but its ghost lands on the fix and is not drawn:
+        // `units::prediction` still returns it, so the measurement is not mistaken for absence.
+        let mut picture = Picture::default();
+        let mut moving = fix(-6.168, 106.862, 30.0, false);
+        moving.speed_kn = Some(20.0);
+        moving.course_deg = Some(90.0);
+        let mut stopped = fix(-6.18, 106.85, 4.0, false);
+        stopped.speed_kn = Some(0.0);
+        stopped.course_deg = Some(90.0);
+        let mut no_course = fix(-6.19, 106.86, 4.0, false);
+        no_course.speed_kn = Some(8.0);
+        picture.replace_from_feed(&[
+            entry(8, None),
+            entry(9, Some(stopped)),
+            entry(10, Some(no_course)),
+            entry(11, Some(fix(-6.17, 106.87, 4.0, true))),
+            entry(12, Some(moving)),
+        ]);
+        let ghosts = place_ghosts(
+            &picture,
+            &frame(),
+            &crate::ui::filter::Filter::default(),
+            std::time::Duration::from_secs(120),
+            crate::units::mark::Range::Symbol,
+            &|_| None,
+        );
+        assert_eq!(
+            ghosts.len(),
+            1,
+            "only the hull that actually moved: {ghosts:?}"
+        );
+        assert_eq!(ghosts[0].id_unit, 12);
+        let view = picture
+            .units()
+            .iter()
+            .find(|u| u.unit.id_unit == 9)
+            .unwrap();
+        let at = crate::units::prediction::at(view, std::time::Duration::from_secs(120))
+            .expect("a measured stop still has a target time");
+        assert_eq!(
+            crate::units::prediction::predict(view, at),
+            view.position,
+            "INV-01: a measured zero still projects to its fix — it is just not drawn twice"
+        );
+    }
+
+    #[test]
+    fn a_hidden_hull_layer_places_no_ghosts() {
+        let mut picture = Picture::default();
+        let mut moving = fix(-6.168, 106.862, 30.0, false);
+        moving.speed_kn = Some(20.0);
+        moving.course_deg = Some(90.0);
+        picture.replace_from_feed(&[entry(12, Some(moving))]);
+        let filter = crate::ui::filter::Filter {
+            hulls: true,
+            ..crate::ui::filter::Filter::default()
+        };
+        assert!(
+            place_ghosts(
+                &picture,
+                &frame(),
+                &filter,
+                std::time::Duration::from_secs(120),
+                crate::units::mark::Range::Symbol,
+                &|_| None,
+            )
+            .is_empty(),
+            "the pane that hides hulls hides their predictions too"
         );
     }
 }

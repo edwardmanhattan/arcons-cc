@@ -217,15 +217,73 @@ fn photo(state: &mut State) {
 /// symbol on some runs and a ship on others, and `INV-11` promises two runs identical (#35). A picture
 /// that cannot decode draws the symbol rather than hanging the capture.
 fn wait_for_picture(state: &mut State) {
+    wait_for_picture_id(state, PHOTO_UNIT);
+}
+
+/// The bounded wait for one hull's decoded picture, so a scene with a different photographed hull
+/// (#335) waits for the same route rather than for a hard-coded id.
+fn wait_for_picture_id(state: &mut State, id_unit: i64) {
     for _ in 0..400 {
         if state
             .pictures
-            .get(&PHOTO_UNIT)
+            .get(&id_unit)
             .is_some_and(|image| image.is_ready())
         {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// The hull whose prediction the `ghost` scene shows (#335): its recorded fix is old enough that the
+/// prediction is capped at the deployment's `stale_after`, so the ghost's displacement is the same
+/// at logical 0 and at the capture's logical 2 — a wave of fixture ages cannot move the golden.
+pub const GHOST_UNIT: i64 = STALE_UNIT;
+/// The chart pane's zoom in `ghost`: a symbol range, where the ghost's quatrefoil is legible.
+pub const GHOST_CHART_ZOOM: f64 = 12.0;
+
+/// **A predicted position beside its fix** (#335): two panes on the same hull at two zooms, one a
+/// symbol and one the hull's own picture, with the prediction derived from the recorded wire fix.
+/// The picture arrives through `Reply::Image` and is decoded before the first frame, as `photo`'s is,
+/// so the capture covers wire bytes → cache → ghost mark rather than a drawing written by hand.
+fn ghost(state: &mut State) {
+    load(state);
+    let Some(drawn) = state
+        .picture
+        .units()
+        .iter()
+        .find(|unit| unit.unit.id_unit == GHOST_UNIT)
+        .and_then(|unit| unit.drawn(state.now()))
+    else {
+        return;
+    };
+    let centre = (drawn.lat, drawn.lon);
+    state.sizes.insert(
+        GHOST_UNIT,
+        crate::units::mark::Size {
+            length_m: 120.0,
+            beam_m: 16.0,
+        },
+    );
+    crate::ui::apply_reply(
+        state,
+        &crate::data::Reply::Image(GHOST_UNIT, Ok(PHOTO_FIXTURE.to_vec())),
+    );
+    wait_for_picture_id(state, GHOST_UNIT);
+    let first = state.focused();
+    state.set_camera(Camera::new(centre, GHOST_CHART_ZOOM));
+    let Some(second) = state.split_pane(first, Camera::new(centre, crate::units::mark::PHOTO_ZOOM))
+    else {
+        return;
+    };
+    state.focus_pane(first);
+    // `state_for` is asked by `verify` without a layout pass, so the latches are set here as well
+    // as being re-derived by `poll` when the capture renders (#115).
+    for pane in state.panes_mut() {
+        pane.view.range = crate::units::mark::Range::Symbol;
+    }
+    if let Some(pane) = state.pane_mut(second) {
+        pane.view.range = crate::units::mark::Range::Picture;
     }
 }
 
@@ -1699,6 +1757,9 @@ pub const SCENES: &[Scene] = &[
     ("manual", manual),
     ("manual-marker", manual_marker),
     ("photo", photo),
+    // **A predicted position beside its fix** (#335): symbol at one zoom, the hull's own picture at
+    // another, both in gray and both under the measured mark.
+    ("ghost", ghost),
     ("panes", panes),
     ("panes-chrome", panes_chrome),
     ("panes-drag", panes_drag),
@@ -2211,6 +2272,7 @@ mod tests {
                 "manual",
                 "manual-marker",
                 "photo",
+                "ghost",
                 "panes",
                 "panes-chrome",
                 "panes-drag",

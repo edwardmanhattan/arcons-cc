@@ -241,6 +241,40 @@ impl Image {
         best
     }
 
+    /// Neutral ink in a small window: pixels bright enough to read as a mark, and with so little
+    /// channel spread that they can only be the ghost's gray, not the accent or the photograph's
+    /// blue-white. The centre moves with the blob, so a gray shape ten pixels away is ten pixels.
+    pub fn neutral_ink(
+        &self,
+        x: f64,
+        y: f64,
+        radius: i32,
+        floor: u8,
+        max_chroma: u8,
+    ) -> Option<((f64, f64), usize)> {
+        let mut sum = (0.0f64, 0.0f64);
+        let mut count = 0usize;
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let px = x.round() as i32 + dx;
+                let py = y.round() as i32 + dy;
+                if px < 0 || py < 0 || px as u32 >= self.width || py as u32 >= self.height {
+                    continue;
+                }
+                let [r, g, b, _] = self.at(px as u32, py as u32);
+                let hi = r.max(g).max(b);
+                let lo = r.min(g).min(b);
+                if hi - lo > max_chroma || rgb_luma([r, g, b]) < floor {
+                    continue;
+                }
+                sum.0 += f64::from(px);
+                sum.1 += f64::from(py);
+                count += 1;
+            }
+        }
+        (count > 0).then(|| ((sum.0 / count as f64, sum.1 / count as f64), count))
+    }
+
     /// The same count, but only below `y_from` — for asking "are there markers" without counting the
     /// wordmark, which is painted in the same accent as a fresh fix.
     pub fn count_colour_below(&self, colour: [u8; 3], tolerance: u8, y_from: u32) -> usize {
@@ -283,6 +317,11 @@ fn near(pixel: [u8; 4], colour: [u8; 3], tolerance: u8) -> bool {
         && pixel[1].abs_diff(colour[1]) <= tolerance
         && pixel[2].abs_diff(colour[2]) <= tolerance
         && pixel[3] > 200
+}
+
+/// The luminance of a token's colour, in `0..255` — the same weighting `Image::luma` uses.
+fn rgb_luma([r, g, b]: [u8; 3]) -> u8 {
+    ((u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000) as u8
 }
 
 /// A token's colour as sRGB bytes, through Rune's own encoder — the same one that paints the pixel
@@ -930,6 +969,117 @@ pub fn assert_scene(image: &Image, scene: &str) -> Result<Vec<String>, Vec<Strin
                 None => failures.push(format!(
                     "photo: no picture ink within 30 px of the hull at ({x:.0}, {y:.0}) — the capture                      drew the symbol, so the decoded picture never reached the marker"
                 )),
+            }
+        }
+        "ghost" => {
+            // **A prediction is drawn beside its fix, in each pane's own frame** (#335, `INV-04`,
+            // `INV-13`). The hull's recorded fix is old enough that the prediction is capped at
+            // `stale_after`, so the point a capture draws at logical 2 is the point `state_for`
+            // computes at logical 0 — no frame count enters the claim.
+            let Some((origin_x, origin_y, panel_w, panel_h)) =
+                image.find_panel_rect(ink(tokens::panel()))
+            else {
+                failures.push("ghost: no picture panel on screen".to_string());
+                return Err(failures);
+            };
+            let state = scene::state_for("ghost");
+            let viewport = crate::map::geometry::Viewport::new(panel_w, panel_h);
+            let rects = crate::ui::view::panes_on(
+                state.layout().expect("the scene has a tiling"),
+                viewport,
+                state.settings.pane_gap,
+            );
+            if rects.len() != 2 {
+                failures.push(format!(
+                    "ghost: {} panes, and the scene shows one at chart zoom and one at picture zoom",
+                    rects.len()
+                ));
+                return Err(failures);
+            }
+            let Some(view) = state
+                .picture
+                .units()
+                .iter()
+                .find(|unit| unit.unit.id_unit == scene::GHOST_UNIT)
+            else {
+                failures.push(format!(
+                    "ghost: hull {} is not in the picture",
+                    scene::GHOST_UNIT
+                ));
+                return Err(failures);
+            };
+            let now = state.now();
+            let Some(at) = crate::units::prediction::at(view, state.stale_after) else {
+                failures.push("ghost: the fix has no target time, so no ghost can be drawn".into());
+                return Err(failures);
+            };
+            let Some(predicted) = crate::units::prediction::predict(view, at) else {
+                failures.push("ghost: the hull has no right to a prediction (INV-13)".into());
+                return Err(failures);
+            };
+            let floor = rgb_luma(ink(tokens::bg())).saturating_add(12);
+            let token_luma = rgb_luma(ink(tokens::ghost_ink()));
+            let mut checked = 0usize;
+            for (index, (id, rect)) in rects.iter().enumerate() {
+                let Some(pane) = state.pane(*id) else {
+                    continue;
+                };
+                let frame = crate::ui::view::synthetic_frame(pane.camera, *rect, 1.0);
+                let (gx, gy) = frame.project(predicted.lat, predicted.lon);
+                let (gx, gy) = (
+                    origin_x + f64::from(rect.x) + gx,
+                    origin_y + f64::from(rect.y) + gy,
+                );
+                match image.neutral_ink(gx, gy, 12, floor, 18) {
+                    Some((centre, count)) if count >= 12 => {
+                        let distance = ((centre.0 - gx).powi(2) + (centre.1 - gy).powi(2)).sqrt();
+                        if distance > TOLERANCE_PX {
+                            failures.push(format!(
+                                "ghost: pane {index} draws gray ink {distance:.1} px from its predicted \
+                                 point ({gx:.0}, {gy:.0}) — {TOLERANCE_PX:.0} px is the limit"
+                            ));
+                            continue;
+                        }
+                        let drawn_luma = image.brightest_luma(gx, gy, 10);
+                        if drawn_luma >= token_luma {
+                            failures.push(format!(
+                                "ghost: pane {index} draws the prediction at luma {drawn_luma}, as bright as \
+                                 the token's {token_luma} — the ghost lost its opacity"
+                            ));
+                            continue;
+                        }
+                        lines.push(format!(
+                            "ghost: pane {index} draws gray ink {distance:.1} px from ({gx:.0}, {gy:.0}) \
+                             at luma {drawn_luma} < {token_luma}"
+                        ));
+                    }
+                    other => {
+                        let found = other.map(|(_, count)| count).unwrap_or(0);
+                        failures.push(format!(
+                            "ghost: pane {index} has {found} px of neutral ink near the predicted point \
+                             ({gx:.0}, {gy:.0}) — the prediction was not drawn (INV-13)"
+                        ));
+                        continue;
+                    }
+                }
+                // The measured mark is still there: a ghost is additive, never a replacement.
+                let real = view.drawn(now).unwrap_or(view.position.expect("a fix"));
+                let (rx, ry) = frame.project(real.lat, real.lon);
+                let (rx, ry) = (
+                    origin_x + f64::from(rect.x) + rx,
+                    origin_y + f64::from(rect.y) + ry,
+                );
+                if image.brightest_luma(rx, ry, 10) <= floor {
+                    failures.push(format!(
+                        "ghost: pane {index} has no measured mark at ({rx:.0}, {ry:.0}) — a prediction \
+                         must sit beside its fix, not replace it"
+                    ));
+                    continue;
+                }
+                checked += 1;
+            }
+            if checked == 2 {
+                lines.push("ghost: one prediction beside the fix in each of two panes".to_string());
             }
         }
         "objects" => {
@@ -4501,6 +4651,67 @@ pub fn assert_structure(scene: &str) -> Result<Vec<String>, Vec<String>> {
         &|_| None,
     );
 
+    // **Who gets a prediction** (#335, INV-13). The same placement function the view draws from is
+    // asked here, so a ghost for a silent, unmeasured or backfilled hull is a red line rather than a
+    // grey blob a human might not notice in a crowded picture.
+    if scene == "ghost" {
+        let ghosts = crate::ui::markers::place_ghosts(
+            &state.picture,
+            &frame,
+            &state.focused_pane().view.filter,
+            state.stale_after,
+            state.focused_pane().view.range,
+            &|_| None,
+        );
+        let eligible = state
+            .picture
+            .units()
+            .iter()
+            .filter(|unit| {
+                let Some(fix) = unit.position else {
+                    return false;
+                };
+                let Some(at) = crate::units::prediction::at(unit, state.stale_after) else {
+                    return false;
+                };
+                let Some(predicted) = crate::units::prediction::predict(unit, at) else {
+                    return false;
+                };
+                let (gx, gy) = frame.project(predicted.lat, predicted.lon);
+                let (fx, fy) = frame.project(fix.lat, fix.lon);
+                ((gx - fx).powi(2) + (gy - fy).powi(2)).sqrt() >= f64::from(tokens::GHOST_MIN_PX)
+            })
+            .count();
+        if ghosts.len() != eligible {
+            failures.push(format!(
+                "ghost: {} drawn predictions for {eligible} hulls whose projected position is far \
+                 enough from their fix to read as a separate mark — a ghost for a hull that never \
+                 reported, or none for one that did, breaks INV-13",
+                ghosts.len()
+            ));
+        }
+        for id in [7, 13, 17] {
+            if ghosts.iter().any(|ghost| ghost.id_unit == id) {
+                failures.push(format!(
+                    "ghost: hull {id} has no measured fix (silent, backfilled or no course) and must \
+                     have no prediction (INV-13)"
+                ));
+            }
+        }
+        if !ghosts.iter().any(|ghost| {
+            ghost.id_unit == scene::GHOST_UNIT && ghost.label.contains("predicted position of")
+        }) {
+            failures.push(
+                "ghost: the hull the scene is about has no worded prediction label".to_string(),
+            );
+        }
+        if failures.is_empty() {
+            lines.push(format!(
+                "ghost: {eligible} predictions, none for a silent, backfilled or unmeasured hull"
+            ));
+        }
+    }
+
     match scene {
         "panes" | "panes-chrome" | "panes-drag" | "panes-pan" | "panes-gaps"
         | "panes-gap-resize" | "panes-named" | "panes-max" | "panes-range"
@@ -5647,6 +5858,19 @@ pub fn camera() -> Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ghost_structure_counts_only_measured_hulls() {
+        // INV-13: the capture's structure half names who may have a prediction. A ghost drawn for
+        // the silent, the backfilled or the unmeasured hull is red here before any pixel is read.
+        let lines = assert_structure("ghost").expect("the ghost scene is structurally sound");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("predictions, none for a silent")),
+            "INV-13: the ghost scene must count eligible hulls, got {lines:?}"
+        );
+    }
 
     /// A picture with a dot of `colour` at `(x, y)`, `radius` pixels across.
     fn dot(width: u32, height: u32, x: f64, y: f64, colour: [u8; 3]) -> Image {
