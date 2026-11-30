@@ -263,10 +263,13 @@ sudo apt install ./arcons-cc_0.1.0_amd64.deb     # or: dpkg -i, then apt-get -f 
 arcons-cc --self-check; echo $?
 ```
 
-The `.deb` declares the libraries it links — each `NEEDED` entry mapped to the package that owns it on
-the build runner, which is the same package name on Debian — plus `libvulkan1`, which MapLibre loads at
-run time and which therefore appears in no `NEEDED` entry. `libc6` carries a floor (`>= 2.35` on a
-22.04 build), so a Debian 11 machine is refused at install rather than installed and broken. The Vulkan
+The `.deb`'s `Depends` is a **table in `scripts/build-debian.sh`**, one row per soname these binaries can
+need, because the list is five rows long and a query (`dpkg -S libgcc_s.so.1`) answers for the 32-bit
+multilib packages too. `libvulkan1` is added by hand: MapLibre loads it at run time, so it appears in no
+`NEEDED` entry. A soname with no row fails the build rather than shipping a package that cannot start.
+
+`libc6` carries a floor read off the binary's own `GLIBC_*` symbols (2.38 or 2.39 on a 24.04 build), so a
+machine whose C library is too old is refused at install with a number in the message. The Vulkan
 **driver** is a `Recommends: mesa-vulkan-drivers`: a machine without one installs the package and
 `--self-check` says what is missing. `--self-check`'s `map seed` row asks
 about the **source tree's** `assets/` path, which an installed binary does not have — the map still

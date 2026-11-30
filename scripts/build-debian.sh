@@ -53,41 +53,60 @@ dist="$PWD/dist"
 rm -rf "$dist"
 mkdir -p "$dist"
 
-# **The packages a binary is linked against, from its own NEEDED entries** — the direct list, not
-# `ldd`'s: `ldd` also names what libcurl itself depends on, and a Depends row that exists on the
-# runner but not on the target release makes apt refuse the *whole* package for an edge nobody
-# needs. Each soname is mapped to the package that owns it here (the names are Debian's, on both).
-# `libvulkan1` is added by hand: MapLibre dlopens the loader at run time, so it is in no NEEDED
-# entry, and without it the map does not draw.
+# **The sonames these binaries can need, and the Debian 13 package that carries each.** A table and
+# not `dpkg -S <soname>`: that query is a substring match over every path on the runner, so on a
+# multiarch image it answers `lib32gcc-s1`, `libc6-i386` and `lib32stdc++6` for one 64-bit binary — a
+# Depends list for a machine nobody installs — and it would follow whatever libc layout the runner
+# happens to have. Measured: the first `.deb` this job produced depended on all three.
 #
-# `libc6` carries a floor, because it is the one dependency whose *version* matters: the C symbols a
-# binary asks for are the runner's, so `(>= 2.35)` on an `ubuntu-22.04` build turns "installs on
-# Debian 11 and cannot start" into an apt refusal with a number in it.
+# The five rows are the whole link line: MapLibre's amalgam asks for curl, Rune's window for XKB
+# (dlopened, so it is in no NEEDED entry), and the rest is the C and C++ runtime. A soname with no
+# row is a **red build** naming it, not a package that installs and cannot start.
+dependency_packages() {
+  case "$1" in
+    # The loader is a NEEDED entry on some links and is libc's either way.
+    libc.so.6 | libm.so.6 | ld-linux-x86-64.so.2) echo libc6 ;;
+    libgcc_s.so.1) echo libgcc-s1 ;;
+    libstdc++.so.6) echo libstdc++6 ;;
+    libcurl.so.4) echo libcurl4t64 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The `Depends:` line: the table's answer for each NEEDED entry, plus `libvulkan1`, which MapLibre
+# dlopens at run time (no NEEDED entry) and without which the map does not draw.
+#
+# `libc6` carries a **floor**, because it is the one dependency whose version matters and the one an
+# old machine can satisfy on paper: the symbols the binary asks its C library for are the build
+# runner's (glibc 2.38 from MapLibre's core), so `(>= 2.38)` turns "installs on Debian 12 and cannot
+# start" into an apt refusal with a number in it.
 depends_of() {
-  local binary=$1 soname packages name floor
-  local -a names=()
+  local binary=$1 soname package floor names=
   while IFS= read -r soname; do
-    # `sed -n` keeps only `package: /path` lines: `dpkg -S` also answers diversions ("diversion by
-    # libc6 from: …"), and a dependency list is package names.
-    packages=$(dpkg -S "$soname" 2>/dev/null |
-      sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)\(:[a-z0-9-]*\)\?: .*/\1/p' || true)
-    if [ -z "$packages" ]; then
-      echo "build-debian: no package on this machine owns $soname, which $binary needs" >&2
-      continue
-    fi
-    while IFS= read -r name; do names+=("$name"); done <<<"$packages"
+    package=$(dependency_packages "$soname") || {
+      echo "build-debian: $binary needs $soname, which has no row in dependency_packages()." >&2
+      echo "  Add the Debian 13 package that carries it, or the .deb installs where it cannot start." >&2
+      return 1
+    }
+    case ",$names," in
+      *",$package,"*) ;;
+      *) names="${names:+$names,}$package" ;;
+    esac
   done < <(objdump -p "$binary" | awk '/^ *NEEDED/ {print $2}')
-  names+=(libvulkan1)
+
+  case ",$names," in
+    *,libc6,*) ;;
+    *)
+      echo "build-debian: no NEEDED entry of $binary resolved to libc6 (got '$names')" >&2
+      return 1
+      ;;
+  esac
 
   floor=$(objdump -T "$binary" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' |
     sort -V | tail -1)
-  printf '%s\n' "${names[@]}" | sort -u | while IFS= read -r name; do
-    if [ "$name" = libc6 ] && [ -n "$floor" ]; then
-      echo "libc6 (>= $floor)"
-    else
-      echo "$name"
-    fi
-  done | paste -sd, - | sed 's/,/, /g'
+  names=$(printf '%s' "$names" | tr ',' '\n' | grep -vx libc6 | sort | paste -sd, - |
+    sed 's/,/, /g')
+  echo "libc6 (>= $floor)${names:+, $names}, libvulkan1"
 }
 
 # One package, two shapes: a tarball an operator can unpack anywhere, and a `.deb` where dpkg exists.
