@@ -53,25 +53,41 @@ dist="$PWD/dist"
 rm -rf "$dist"
 mkdir -p "$dist"
 
-# The libraries a binary is linked against, as the Debian packages that own them, so a package cannot
-# under-declare and install a binary that cannot start. `libvulkan1` is added by the caller: MapLibre
-# loads the Vulkan loader at run time, so it is in no `NEEDED` entry and `ldd` cannot see it.
+# **The packages a binary is linked against, from its own NEEDED entries** — the direct list, not
+# `ldd`'s: `ldd` also names what libcurl itself depends on, and a Depends row that exists on the
+# runner but not on the target release makes apt refuse the *whole* package for an edge nobody
+# needs. Each soname is mapped to the package that owns it here (the names are Debian's, on both).
+# `libvulkan1` is added by hand: MapLibre dlopens the loader at run time, so it is in no NEEDED
+# entry, and without it the map does not draw.
+#
+# `libc6` carries a floor, because it is the one dependency whose *version* matters: the C symbols a
+# binary asks for are the runner's, so `(>= 2.35)` on an `ubuntu-22.04` build turns "installs on
+# Debian 11 and cannot start" into an apt refusal with a number in it.
 depends_of() {
-  local binary=$1 found
-  # `sed -n` keeps only `package: /path` lines: `dpkg -S` also answers diversions ("diversion by
-  # libc6 from: …"), and a dependency list is package names. `|| true` because one path owned by no
-  # package (`ldd` names the loader by a path dpkg may not carry) is a missing row, not a failed build.
-  found=$(ldd "$binary" | awk '/=> \// {print $3}' | sort -u |
-    xargs -r dpkg -S 2>/dev/null |
-    sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)\(:[a-z0-9-]*\)\?: .*/\1/p' |
-    sort -u | paste -sd, - | sed 's/,/, /g' || true)
-  case "$found" in
-    *libc6*) echo "$found, libvulkan1" ;;
-    *)
-      echo "build-debian: could not derive Depends for $binary from ldd + dpkg -S (got '$found')" >&2
-      return 1
-      ;;
-  esac
+  local binary=$1 soname packages name floor
+  local -a names=()
+  while IFS= read -r soname; do
+    # `sed -n` keeps only `package: /path` lines: `dpkg -S` also answers diversions ("diversion by
+    # libc6 from: …"), and a dependency list is package names.
+    packages=$(dpkg -S "$soname" 2>/dev/null |
+      sed -n 's/^\([a-z0-9][a-z0-9.+-]*\)\(:[a-z0-9-]*\)\?: .*/\1/p' || true)
+    if [ -z "$packages" ]; then
+      echo "build-debian: no package on this machine owns $soname, which $binary needs" >&2
+      continue
+    fi
+    while IFS= read -r name; do names+=("$name"); done <<<"$packages"
+  done < <(objdump -p "$binary" | awk '/^ *NEEDED/ {print $2}')
+  names+=(libvulkan1)
+
+  floor=$(objdump -T "$binary" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' |
+    sort -V | tail -1)
+  printf '%s\n' "${names[@]}" | sort -u | while IFS= read -r name; do
+    if [ "$name" = libc6 ] && [ -n "$floor" ]; then
+      echo "libc6 (>= $floor)"
+    else
+      echo "$name"
+    fi
+  done | paste -sd, - | sed 's/,/, /g'
 }
 
 # One package, two shapes: a tarball an operator can unpack anywhere, and a `.deb` where dpkg exists.
@@ -93,6 +109,16 @@ package() {
     return 0
   }
 
+  local depends
+  depends=$(depends_of "$bin")
+  case "$depends" in
+    *libc6*) ;;
+    *)
+      echo "build-debian: could not derive Depends for $package (got '$depends')" >&2
+      exit 1
+      ;;
+  esac
+
   local root="$dist/deb/$package"
   install -D -m 0755 "$bin" "$root/usr/bin/$binary"
   install -D -m 0644 THIRD-PARTY-NOTICES.md "$root/usr/share/doc/$package/THIRD-PARTY-NOTICES.md"
@@ -113,7 +139,7 @@ Maintainer: ${MAINTAINER:-Arcons Command Center <ops@arcons.invalid>}
 Installed-Size: $(du -sk "$root" | cut -f1)
 Section: graphics
 Priority: optional
-Depends: $(depends_of "$bin")
+Depends: $depends
 Recommends: mesa-vulkan-drivers
 Description: $summary
  Built from the same commit as the wall and the desk, with the map engine's prebuilt core. The

@@ -261,10 +261,12 @@ sudo apt install ./arcons-cc_0.1.0_amd64.deb     # or: dpkg -i, then apt-get -f 
 arcons-cc --self-check; echo $?
 ```
 
-The `.deb` declares the libraries it links (read off `ldd` at build time, in the runner's own package
-names) plus `libvulkan1`, which MapLibre loads at run time and which therefore appears in no `NEEDED`
-entry. The Vulkan **driver** is a `Recommends: mesa-vulkan-drivers`, so a machine without one installs
-the package and reports what is missing rather than refusing to. `--self-check`'s `map seed` row asks
+The `.deb` declares the libraries it links — each `NEEDED` entry mapped to the package that owns it on
+the build runner, which is the same package name on Debian — plus `libvulkan1`, which MapLibre loads at
+run time and which therefore appears in no `NEEDED` entry. `libc6` carries a floor (`>= 2.35` on a
+22.04 build), so a Debian 11 machine is refused at install rather than installed and broken. The Vulkan
+**driver** is a `Recommends: mesa-vulkan-drivers`: a machine without one installs the package and
+`--self-check` says what is missing. `--self-check`'s `map seed` row asks
 about the **source tree's** `assets/` path, which an installed binary does not have — the map still
 draws the offline seed, because it is `include_bytes!`d into the binary. That row is a wart, not a
 package problem.

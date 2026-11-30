@@ -213,15 +213,24 @@ jobs:
 
       # Rune loads the X keyboard map and MapLibre loads the Vulkan loader at run time, which is why the gate's
       # own list installs them too. Nothing here renders: the build only has to link.
+      #
+      # The last three are **not ours**: `vendor/maplibre_native/build.rs` emits `-luv -lcurl -lz` for a Linux
+      # core whether it was compiled or prebuilt (lines 986–989), and the amalgam resolves its curl against the
+      # system library — the binary carries a `NEEDED libcurl.so.4`. Without the dev packages the release link
+      # stops at `rust-lld: error: unable to find library -luv`, measured here on the first run of this job.
       - name: System libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
+            libxkbcommon-dev libvulkan1 mesa-vulkan-drivers \
+            libuv1-dev libcurl4-openssl-dev zlib1g-dev
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: debian-x86_64-vulkan
+          # The dependencies take the bulk of this job's time and none of them are what usually fails:
+          # a packaging step that dies at minute nine should not cost another nine on the retry.
+          cache-on-failure: "true"
 
       # The same asset the macOS map job caches, for the Linux target: 378 MB from GitHub's release CDN, cached
       # **by revision** so a warm run fetches nothing (`MLN_CORE_LIBRARY_PATH` is handed to the build script, so
