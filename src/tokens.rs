@@ -394,6 +394,26 @@ pub fn ink_dim() -> Color {
     oklch(0.66, 0.008, 250.0)
 }
 
+/// **The ink of a predicted position** (#335): a neutral gray, so a ghost never wears the accent
+/// that means *this is happening now*. Opaque on purpose, for the reason [`focus_edge`] gives — the
+/// ghost's transparency is the element's [`GHOST_OPACITY`], not a translucent token an assertion
+/// would have to blend by hand.
+pub fn ghost_ink() -> Color {
+    oklch(0.68, 0.0, 250.0)
+}
+
+/// **How much of a prediction ghost is drawn** (#335): enough to read as a hull where it will be,
+/// faint enough that the measured mark beside it stays the thing the eye lands on.
+pub const GHOST_OPACITY: f32 = 0.5;
+
+/// A prediction whose mark lands within this many points of its fix is not drawn (#335).
+///
+/// A fresh fix's ghost is a sub-pixel overlap with the measured mark: paying for a second symbol
+/// there buys nothing the eye can see, and at four panes × 200 hulls it is the difference between
+/// inside and outside the frame budget (`INV-12`). The threshold is the glyph's own precision, not
+/// a new prediction horizon — a hull that has actually moved draws its ghost normally.
+pub const GHOST_MIN_PX: f32 = 2.0;
+
 /// The one accent: the wordmark today, and the "live" glyph (#6) once there is one. Never
 /// decoration — if it is on screen it means "this is happening now".
 pub fn accent() -> Color {

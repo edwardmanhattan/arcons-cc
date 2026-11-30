@@ -20,6 +20,7 @@ tickets and commits quote these. Retiring one keeps its number and says `retired
 | **INV-10** | One card, one selection; the card stays inside the window. | #7 | headless scene + assertion |
 | **INV-11** | Same fixtures + same scene + same virtual clock ⇒ byte-identical PNG. | #9 | render twice, compare bytes |
 | **INV-12** | Camera pan/zoom stays within the frame-CPU budget at 1080p with 200 units — and a tiled wall's four panes, with their cadence, stay under the frame clock. | #6, #9, #71 | budget tests, each failing with the measured number |
+| **INV-13** | A predicted position is Derived: drawn only from measured speed and course, never becoming a Fix, a selection or a card, and visibly subordinate. | #335 | unit tests over absence and mutation, a ghost capture, and a source tripwire over the ghost's drawing module |
 
 ## The detail behind each
 
@@ -111,3 +112,27 @@ The frame-CPU number is the **reference machine's** (this laptop), and the test 
 reference workload in the same run and dividing: 8 ms is the wall's budget, and how slow the machine running
 the check is cancels out. `#48` is why — CI ran 2.3× slower than the wall and the same commit landed on both
 sides of the line.
+
+### INV-13 — a prediction is not a fix
+
+A **ghost** is where a hull would be if it kept its last measured speed and course, projected locally
+from its last fix. It is a *Derived* position (`CONTEXT.md`), not a second truth about the hull:
+
+```
+units::prediction::tests::absence_and_backfill_have_no_ghost
+  INV-13: no course, no speed, no fix and a backfilled fix have no right to a projected position
+units::prediction::tests::a_prediction_never_writes_into_the_fix
+  INV-05: drawing a ghost never mutates its fix
+```
+
+No speed or no course means **no ghost**, never a hull drawn at its fix with a made-up heading; a
+measured `0.0` is a measurement and draws its ghost on the fix. A `backfilled` fix did not just happen,
+so projecting it forward would draw a hull across the ocean. Time comes from the fix's own `received_at`
+advanced by the age the server reported with it and carried in the picture, capped at the deployment's
+`stale_after`. No local wall clock is compared with a server stamp, and no local `Instant` enters the
+projection: a viewer rebuilding the same scene draws the same ghost (#201).
+
+The ghost is visibly subordinate: the hull's own symbol or picture in the neutral `tokens::ghost_ink()` at
+`tokens::GHOST_OPACITY`, under the measured mark, with no hit target, card or selected state. A press where
+a ghost sits selects nothing (`INV-10`). `src/ui/ghost.rs` is the only module that builds those elements, so
+`tests/scaffold.rs` refuses an `on_press`, a button role or a clock read there.

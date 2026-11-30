@@ -165,6 +165,8 @@ struct Shapes {
     live: Shape,
     stale: Shape,
     history: Shape,
+    /// The prediction ghost (#335): the same frame and icon in a neutral gray, never the accent.
+    ghost: Shape,
 }
 
 impl Shapes {
@@ -187,8 +189,18 @@ impl Shapes {
             live: build(tokens::accent(), true),
             stale: build(tokens::ink_dim(), true),
             history: build(tokens::ink_dim(), false),
+            ghost: build(tokens::ghost_ink(), true),
         }
     }
+}
+
+/// One hull's **predicted** symbol (#335): its own frame and icon, but in the ghost's gray.
+///
+/// The geometry is the same [`Shapes`] cache as the live mark's — a ghost is the same hull drawn as
+/// a different fact, not a new symbol. It has no press handler; the drawing module owns placement.
+pub fn ghost_mark(size_pt: f32) -> El {
+    el().size(size_pt, size_pt)
+        .shape(shapes(size_pt).ghost.clone())
 }
 
 #[cfg(test)]

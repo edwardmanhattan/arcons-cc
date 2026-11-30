@@ -161,6 +161,27 @@ fn the_view_reads_no_clock_but_the_frame_clock() {
     }
 }
 
+/// **A prediction ghost is not a button** (#335, INV-13). `src/ui/ghost.rs` is the only module
+/// that builds ghost elements, so a ghost that can be pressed, or one that reads a wall clock,
+/// has to show up here. The measured mark's own hit target lives in `markers.rs` and is untouched.
+#[test]
+fn a_prediction_ghost_is_neither_pressable_nor_clocked() {
+    let source = read("src/ui/ghost.rs");
+    for banned in [
+        ".on_press",
+        "role(\"button\")",
+        "Instant::now()",
+        "SystemTime::now()",
+        "Utc::now()",
+    ] {
+        assert!(
+            !source.contains(banned),
+            "src/ui/ghost.rs contains {banned}: a ghost is a Derived position, never a pressable \
+             button and never a reading of the wall clock (INV-13)"
+        );
+    }
+}
+
 /// **A wall's failures go to the log, because the log is the only thing a wall keeps.**
 ///
 /// `--log-file` is how a machine in a cupboard is debugged, and `eprintln!` bypasses it: the line lands on a

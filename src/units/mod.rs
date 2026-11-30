@@ -30,6 +30,7 @@
 pub mod card;
 pub mod mark;
 pub mod motion;
+pub mod prediction;
 
 use std::time::{Duration, Instant};
 
@@ -87,6 +88,10 @@ pub struct UnitView {
     pub travel: Option<motion::Travel>,
     /// Age at the moment the fix was accepted here, in seconds.
     pub age_at_receipt: f64,
+    /// The age the **server** reported with the fix, before this process added elapsed time (#335).
+    /// A prediction is a function of this and `received_at`, so a viewer rebuilding a scene draws
+    /// the same ghost as the wall that cast it, whatever the frame it was rebuilt on.
+    pub reported_age_seconds: f64,
     /// When this fix was accepted by **this process**, on the monotonic clock. Age is this plus the
     /// elapsed time since; nothing else in the crate may compute age.
     pub receipt: Instant,
@@ -119,6 +124,7 @@ impl UnitView {
             previous: None,
             travel: None,
             age_at_receipt: 0.0,
+            reported_age_seconds: 0.0,
             receipt: Instant::now(),
             backfilled: false,
             manual: false,
@@ -273,6 +279,7 @@ impl Picture {
                     // **Absence is not zero** (`INV-01`): a hull with no fix has no age, and saying `0.0` would draw
                     // it as the freshest thing on the wall.
                     age_seconds: unit.age_seconds(now).unwrap_or(-1.0),
+                    reported_age_seconds: unit.reported_age_seconds,
                     backfilled: unit.backfilled,
                     manual: unit.manual,
                     reported_by: unit.reported_by.clone(),
@@ -320,6 +327,7 @@ impl Picture {
                     // An age the authority did not measure is not an age: `-1` is "no fix", and a hull with no fix
                     // has already returned above.
                     age_at_receipt: hull.age_seconds.max(0.0),
+                    reported_age_seconds: hull.reported_age_seconds.max(0.0),
                     receipt: now,
                     backfilled: hull.backfilled,
                     // The scene carries the fix's provenance (#288), so a viewer draws the same "relayed" mark
@@ -408,6 +416,7 @@ fn view_from_http(unit: Unit, fix: &FeedFix, now: Instant) -> UnitView {
         // crossing the ocean in a second, which is exactly the "teleport" the traps warn about.
         travel: None,
         age_at_receipt: fix.age_seconds,
+        reported_age_seconds: fix.age_seconds,
         receipt: now,
         backfilled: fix.backfilled,
         manual: fix.manual.unwrap_or(false),
@@ -436,6 +445,7 @@ fn travel_into(
     view.travel = travel;
     view.backfilled = backfilled;
     view.age_at_receipt = gap_seconds.max(0.0) * 0.0; // a live publication is fresh on arrival
+    view.reported_age_seconds = 0.0; // and the server reported no age on a live publication
     view.receipt = now;
 }
 

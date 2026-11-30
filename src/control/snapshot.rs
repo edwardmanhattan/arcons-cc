@@ -134,6 +134,12 @@ pub struct Hull {
     pub previous: Option<Pos>,
     /// **The authority's age, in seconds**, at the moment this scene was cast.
     pub age_seconds: f64,
+    /// The age the server itself reported with the fix (#335), before this process added any
+    /// elapsed time. A prediction is a function of this stamp and `received_at` alone, so a viewer
+    /// that rebuilds the picture from a scene draws the same ghost as the wall that cast it.
+    /// Defaulted so a scene recorded before #335 still parses.
+    #[serde(default)]
+    pub reported_age_seconds: f64,
     /// `true` for a fix reconstructed from an offline backlog: history, whatever its age (`INV-03`).
     pub backfilled: bool,
     /// **A person entered this fix**, on the vessel commander's behalf (#288). A device fix is `false`; the field
@@ -411,6 +417,7 @@ mod tests {
                     }),
                     previous: None,
                     age_seconds: 12.5,
+                    reported_age_seconds: 12.5,
                     backfilled: false,
                     manual: false,
                     reported_by: None,

@@ -22,6 +22,7 @@
 pub mod devices;
 mod door;
 pub mod filter;
+pub mod ghost;
 pub mod icons;
 pub mod installations;
 pub mod markers;
@@ -4120,10 +4121,22 @@ fn projections(
         range,
         &sizes,
     );
+    // **Prediction ghosts are a layer of their own, under the measured marks** (#335): the same
+    // pane's frame (`INV-04`), the same filter and the same latch, so a ghost cannot outlive the
+    // hull it belongs to or appear in a pane that hides hulls.
+    let ghosts = markers::place_ghosts(
+        &state.picture,
+        frame,
+        filter,
+        state.stale_after,
+        range,
+        &sizes,
+    );
     let pictures = markers::Pictures {
         images: &state.pictures,
     };
-    let mut layer = markers::layer(&placed, frame, scale, &pictures, id);
+    let mut layer = ghost::layer(&ghosts, frame, scale, &pictures, id);
+    layer = layer.child(markers::layer(&placed, frame, scale, &pictures, id));
     // **The installations are a layer of their own** (#109): the places, not the hulls. Projected
     // against **this** pane's frame (`INV-04`), asked of this pane's filter once, and drawn under the
     // objects so a buoy's label reads over a base rather than under it.
