@@ -216,10 +216,16 @@ first — a demo that shows a different map is a different product.
 --all-targets -- -D warnings`. It is not the gate: the gate is `scripts/verify.sh`, which is bash and
 renders pixels, and it stays one Linux job so that CI and a human cannot diverge.
 
-`map` (macOS, Windows) runs `cargo check --features map` with `MLN_PRECOMPILE=1` and
-`continue-on-error`. Its log is copied into the job summary. It is a **report**, not a gate: a broken
-map on Windows is a fact recorded here, not a reason nobody can land a card fix. When it passes twice
-in a row, delete `continue-on-error` and make it real.
+`map` (macOS only) runs the same `cargo clippy -p arcons-cc -p desk --features map --all-targets
+--no-deps -- -D warnings` as `VERIFY_WITH_MAP=1`, with `MLN_PRECOMPILE=1`. It blocks: the map-gated
+code is compiled here and nowhere else in CI (#152). Its log is copied into the job summary.
+
+Windows is **not** in the matrix (#228). The vendored build script refuses the target with the sentence
+quoted above, so a Windows job could only ever be red — and a tripwire that always rings teaches
+everyone to read past red. Upstream does publish Windows cores for the pinned revision, but the build
+script does not recognise them; the remaining work is listed under the Windows section below. This is
+not a permanent exemption: `tests/doc_claims.rs` reads the engine's refusal and the CI matrix together,
+and goes red the day the script accepts Windows but the matrix has not grown with it.
 
 **On macOS the core comes from the workflow's own cache, not from inside `cargo`.** GitHub's release CDN
 answered **504 three times in a row** for the Metal amalgam on 2026-11-09 — 65 751 912 bytes; the Linux Vulkan

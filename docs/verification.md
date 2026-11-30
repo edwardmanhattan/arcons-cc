@@ -41,8 +41,12 @@ one `#[cfg(feature = "map")]` `drag_pane` assigning the old one; the default gat
 VERIFY_WITH_MAP=1 scripts/verify.sh   # the same gate, plus the map feature at clippy -D warnings
 ```
 
-Run it before pushing anything that touches code behind `cfg(feature = "map")`. CI's `map` jobs run the same
-command, which is why a change to those lines is decided there even when a local gate says PASSED.
+Run it before pushing anything that touches code behind `cfg(feature = "map")`. CI's `map (macos-latest)`
+job runs the same clippy check, which is why a change to those lines is decided there even when a local gate
+says PASSED. There is no Windows map job (#228): the vendored engine refuses that target, so a Windows
+map job could only ever be red, and a tripwire that always rings is a tripwire nobody hears. The refusal is
+read from `vendor/maplibre_native/build.rs` by `tests/doc_claims.rs`, which also checks the CI matrix:
+if the engine learns Windows, the test goes red until the matrix grows with it.
 
 ## The phone's platform half is compiled by CI, and by nothing else
 

@@ -421,6 +421,48 @@ fn the_portability_document_quotes_the_engine_where_it_refuses_a_platform() {
     );
 }
 
+/// **The map matrix follows the engine's own support** (#228). A job that cannot succeed is not a
+/// tripwire: it is noise that teaches everyone to read past red. So Windows is out of the matrix while
+/// the vendored build script refuses it — and back in the moment the script accepts it, without a
+/// separate ticket to remember. The two halves of this claim are read from their own sources, not from
+/// a list written by hand in this test.
+#[test]
+fn the_map_matrix_covers_only_targets_the_engine_accepts() {
+    let workflow = read(".github/workflows/ci.yml");
+    let map = job_body(&workflow, "map").expect("no `map` job: the map-gated code has no compiler");
+    let mut platforms: Vec<&str> = Vec::new();
+    for line in map.lines() {
+        if let Some(rest) = line.trim().strip_prefix("os: [") {
+            for platform in rest.trim_end_matches([']']).split(',') {
+                platforms.push(platform.trim());
+            }
+        }
+    }
+    platforms.sort_unstable();
+    assert!(
+        platforms.contains(&"macos-latest"),
+        "the macOS map job is the real proof that the map-gated code compiles (#152); matrix: {platforms:?}"
+    );
+
+    let build = read("vendor/maplibre_native/build.rs");
+    let refuses_unknown =
+        "unsupported target: only linux and macos are currently supported by maplibre-native";
+    if build.contains(refuses_unknown) {
+        assert_eq!(
+            platforms,
+            ["macos-latest"],
+            ".github/workflows/ci.yml still asks Windows to build a map core the vendored script \
+             refuses with `{refuses_unknown}` (#228). A job that can only be red is a tripwire nobody hears."
+        );
+    } else {
+        assert!(
+            platforms.contains(&"windows-latest"),
+            "vendor/maplibre_native/build.rs no longer refuses Windows, so the map matrix must cover \
+             it again: the exemption in #228 ended by itself. Matrix: {platforms:?}"
+        );
+    }
+}
+
 /// The wall's binary and the gate's captures are built by different routes, and #26 is why: the local
 /// C++ checkout at `-O2` crashes on the first map frame, so the wall takes upstream's amalgam.
 ///

@@ -72,9 +72,11 @@ upstream's Windows cores, which are `maplibre-native-core-windows-x64-<api>.lib`
 is now a prefix strip plus a suffix strip for `.a` or `.lib`, which is equivalent on Linux and macOS and
 correct on Windows.
 
-Nothing else about Windows is patched: the probe in CI (`map (windows-latest)`, manual dispatch only)
-records what the build script does with that core, and `docs/research/portability.md` says why the wall does
-not draw on Windows yet.
+Nothing else about Windows is patched. The build script still refuses the target before it reaches this
+prefix fix, so the CI probe was removed with the Windows map job (#228) — a job that can only ever be red
+is noise, not a tripwire. `tests/doc_claims.rs` now reads the engine's refusal and the CI matrix together,
+so the job comes back the day the engine learns Windows; `docs/research/portability.md` says what is left
+before the wall can draw there.
 
 ## `winit` — Rune's copy, because a dependency's patch cannot reach us (#185)
 
