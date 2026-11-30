@@ -197,12 +197,16 @@ jobs:
   #
   #     gh workflow run ci.yml --ref <branch>
   #
-  # `ubuntu-22.04` is the point, not an oversight. The glibc a binary links against is the runner's, so a build on
-  # 22.04 (2.35) starts on **Debian 12** (2.36) and later, while a build on `ubuntu-latest` (2.39) would start on
-  # Debian 13 only. The archive and the `apt-get` list are the wall build's own (`docs/build-environment.md`).
+  # **`ubuntu-24.04`, and it is not a preference.** The glibc a binary links against is the runner's, so the
+  # oldest runner that can *link* the prebuilt core sets the floor for what installs it. 22.04 cannot: the amalgam
+  # refers to `__isoc23_strtol`, `__isoc23_sscanf` and friends — glibc **2.38** — and to a libstdc++ newer than
+  # 22.04's GCC 11, so the release link stops at `undefined symbol: __isoc23_strtol` (the first run of this job
+  # tried it). 24.04 has glibc 2.39 and links it, which makes **Debian 13 (trixie)** the floor: its glibc is 2.41,
+  # and Debian 12 (2.36) is refused at install by the `libc6 (>= …)` the packaging script writes. The archive and
+  # the `apt-get` list are the wall build's own (`docs/build-environment.md`).
   debian:
     name: debian
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
@@ -227,7 +231,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: debian-x86_64-vulkan
+          key: debian-ubuntu-24.04-x86_64-vulkan
           # The dependencies take the bulk of this job's time and none of them are what usually fails:
           # a packaging step that dies at minute nine should not cost another nine on the retry.
           cache-on-failure: "true"

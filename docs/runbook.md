@@ -252,9 +252,11 @@ gh workflow run ci.yml --ref main          # or a branch: --ref <branch>
 gh run watch                               # then Artifacts → arcons-debian-x86_64
 ```
 
-`ubuntu-22.04` builds them, and that is the version promise: what a binary links against is the
-runner's glibc (2.35 on 22.04), so the packages start on **Debian 12** and later. `ubuntu-latest`
-(2.39) would have made them Debian 13 only.
+They are built on `ubuntu-24.04`, and **Debian 13 (trixie) is the floor** — not a choice, a consequence.
+MapLibre's prebuilt core refers to `__isoc23_strtol` and `__isoc23_sscanf` (glibc 2.38) and to a
+libstdc++ newer than 22.04's GCC 11, so a build on an older runner does not link at all; Debian 12
+(glibc 2.36) is refused cleanly at install by the `libc6 (>= …)` the package declares, instead of
+installing and failing to start.
 
 ```sh
 sudo apt install ./arcons-cc_0.1.0_amd64.deb     # or: dpkg -i, then apt-get -f install
