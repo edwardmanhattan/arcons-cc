@@ -187,9 +187,14 @@ fn graticule(chart: Chart) -> Vec<El> {
     lines
 }
 
-/// One dot per hull in the picture, and one ring per row in the draft.
+/// One dot per hull in the picture, and one dashed ring per row in the draft.
+///
+/// The selected hull is the only one that gets a tag: two identical circles for two ships are a guess
+/// about which one the inspector is for. A solid ring and a filled dot say *where it was last seen*; a
+/// dashed ring says *what this desk is about to send*, and the tether joins the two for the same hull.
 fn markers(state: &State) -> Vec<El> {
     let chart = state.chart;
+    let selected = state.desk.selected();
     let mut marks = Vec::new();
 
     for vessel in state.desk.picker().vessels() {
@@ -203,8 +208,8 @@ fn markers(state: &State) -> Vec<El> {
         if !chart.holds(point) {
             continue;
         }
-        let selected = state.desk.selected() == Some(vessel.id_unit);
-        let colour = if selected {
+        let is_selected = selected == Some(vessel.id_unit);
+        let colour = if is_selected {
             tokens::accent()
         } else {
             tokens::ink()
@@ -221,8 +226,15 @@ fn markers(state: &State) -> Vec<El> {
                 .radius(tokens::DESK_MARK / 2.0)
                 .fill(colour),
         );
-        if selected {
+        if is_selected {
             marks.push(ring(point, tokens::DESK_RING, tokens::accent()));
+            marks.push(tag(
+                point,
+                (chart.viewport().w, chart.viewport().h),
+                &vessel.hull_number,
+                "last known",
+                format!("hull-tag-{}", vessel.id_unit),
+            ));
         }
     }
 
@@ -235,7 +247,29 @@ fn markers(state: &State) -> Vec<El> {
         if !chart.holds(point) {
             continue;
         }
-        marks.push(ring(point, tokens::DESK_RING, tokens::accent()));
+        let is_selected = selected == Some(row.id_unit);
+        marks.push(draft_ring(
+            point,
+            if is_selected {
+                tokens::accent()
+            } else {
+                tokens::ink_dim()
+            },
+            format!("draft-ring-{}", row.id_unit),
+        ));
+        if is_selected {
+            let hull = state
+                .desk
+                .vessel(row.id_unit)
+                .map_or_else(|| "—".to_string(), |vessel| vessel.hull_number.clone());
+            marks.push(tag(
+                point,
+                (chart.viewport().w, chart.viewport().h),
+                &hull,
+                "fix",
+                format!("draft-tag-{}", row.id_unit),
+            ));
+        }
         if let Some(last) = state
             .desk
             .vessel(row.id_unit)
@@ -275,6 +309,43 @@ fn ring(point: (f64, f64), size: f32, colour: rune::Color) -> El {
         .size(size, size)
         .radius(half)
         .border(tokens::HAIRLINE, colour)
+}
+
+/// The ring around a claim in the draft. Dashed, so it can never be read as a last-known position;
+/// solid rings belong to the picture the wire gave us.
+fn draft_ring(point: (f64, f64), colour: rune::Color, key: String) -> El {
+    let half = tokens::DESK_RING / 2.0;
+    el().key(key)
+        .absolute(point.0 as f32 - half, point.1 as f32 - half)
+        .size(tokens::DESK_RING, tokens::DESK_RING)
+        .radius(half)
+        .border(tokens::HAIRLINE, colour)
+        .border_dash(tokens::DESK_DRAFT_DASH.0, tokens::DESK_DRAFT_DASH.1)
+}
+
+/// The hull number beside a marker, and the words that say which fact it marks. Only the selected
+/// hull is named: a tag on every one of a hundred hulls would be a wall of text, not a way to find one.
+fn tag(point: (f64, f64), viewport: (f64, f64), hull: &str, role: &str, key: String) -> El {
+    // The tag stays on the water even when its hull is at the edge. A card's width is a generous
+    // stand-in for a hull number's; the constraint matters, the exact estimate does not.
+    let x = (point.0 as f32 + tokens::DESK_RING / 2.0 + tokens::CARD_GAP)
+        .min(viewport.0 as f32 - tokens::DESK_CARD_W / 2.0)
+        .max(tokens::GAP);
+    let y = (point.1 as f32 - tokens::DESK_RING / 2.0 - tokens::CARD_GAP).max(tokens::GAP);
+    el().key(key)
+        .role("note")
+        .label(format!("Hull {hull}, {role}"))
+        .absolute(x, y)
+        .px(tokens::CARD_GAP / 2.0)
+        .py(tokens::CARD_GAP / 2.0)
+        .radius(tokens::GAP / 2.0)
+        .fill(tokens::panel())
+        .border(tokens::HAIRLINE, tokens::card_edge())
+        .child(
+            text(format!("{hull} · {role}"))
+                .font(tokens::LABEL)
+                .color(tokens::ink()),
+        )
 }
 
 /// A wheel step zooms about the pointer, so the ground under the cursor stays under it.

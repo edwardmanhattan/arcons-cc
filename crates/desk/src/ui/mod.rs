@@ -1077,7 +1077,8 @@ pub(super) fn caption(words: impl Into<String>) -> El {
 }
 
 pub(super) fn line(words: impl Into<String>) -> El {
-    text(words).font(tokens::LABEL).color(tokens::ink())
+    // A coordinate or a sentence can be longer than the sheet: wrap it rather than paint past the edge.
+    text(words).font(tokens::LABEL).color(tokens::ink()).wrap()
 }
 
 pub(super) fn hairline() -> El {
@@ -1146,10 +1147,12 @@ fn form(state: &State) -> El {
         .pb(tokens::DESK_SECTION_GAP)
         .child(caption(report_header(state)).key("report-header"))
         .child(
+            // Any name fits the sheet: a long hull gets two lines, not a line painted over its edge.
             text(vessel.name.clone())
                 .key("report-name")
                 .font(tokens::DESK_HEADING)
-                .color(tokens::ink()),
+                .color(tokens::ink())
+                .max_lines(2),
         )
         .child(caption(subtitle));
 
@@ -1206,13 +1209,8 @@ fn form(state: &State) -> El {
         .gap(0.0)
         .child(head)
         .child(hairline())
-        .child(
-            col()
-                .key("last-known-block")
-                .w_full()
-                .pt(tokens::DESK_SECTION_GAP)
-                .child(last_known(vessel)),
-        )
+        // The story runs who → what → when and what Minos does → where it was last seen → provenance.
+        // Last known used to sit between the name and the fix, which read as if absence were the report.
         .child(
             col()
                 .key("fix-block")
@@ -1223,7 +1221,7 @@ fn form(state: &State) -> El {
                     col()
                         .w_full()
                         .gap(tokens::DESK_LABEL_GAP)
-                        .child(caption("THIS REPORT · ONE FIX").key("fix-label"))
+                        .child(caption("THE FIX").key("fix-label"))
                         .child(coordinates(state)),
                 )
                 .child(measurements(state).pt(tokens::DESK_GROUP_GAP)),
@@ -1231,12 +1229,29 @@ fn form(state: &State) -> El {
         .child(observed)
         .child(
             col()
+                .key("last-known-block")
+                .w_full()
+                .pt(tokens::DESK_SECTION_GAP)
+                .child(last_known(vessel)),
+        )
+        .child(
+            col()
                 .key("source-block")
                 .w_full()
                 .pt(tokens::DESK_SECTION_GAP)
-                .gap(tokens::DESK_LABEL_GAP)
-                .child(caption("SOURCE · KEPT HERE, NEVER SENT").key("source-label"))
-                .child(source_note(state)),
+                .gap(0.0)
+                .child(
+                    // The note and the promise about it are one line. "NOT SENT" is the same claim the
+                    // longer label made; the note still yields with an ellipsis when it runs long.
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(tokens::GAP)
+                        .pb(tokens::DESK_LABEL_GAP)
+                        .border_sides([0.0, 0.0, tokens::HAIRLINE, 0.0], tokens::card_edge())
+                        .child(caption("SOURCE · NOT SENT").key("source-label"))
+                        .child(source_note(state).grow(1.0)),
+                ),
         );
 
     sheet.child(scroll).child(action_shelf(state))
@@ -1263,7 +1278,8 @@ fn action_shelf(state: &State) -> El {
         )
 }
 
-/// The verdict on the time: the sentence, the exact instant, the hedge, and where the clock came from.
+/// The verdict on the time: the sentence, what it means, the exact instant, the hedge, and where the
+/// clock came from.
 ///
 /// It is one block, 16 pt under the time field, not four lines scattered through the form. The readiness
 /// line is elsewhere: it is a property of the action, not of the clock.
@@ -1274,6 +1290,30 @@ fn verdict(state: &State) -> El {
         Regime::Unknown => tokens::ink_dim(),
     };
     let utc = zoned::utc_civil(state.epoch_ms);
+    // The instant and the clock it was read against are one sentence, not two grey lines. The clock
+    // yields first when the panel is narrow; the UTC readout, which is the measurement, never does.
+    let readout = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::GAP)
+        .child(
+            text(format!(
+                "= {:02}:{:02}:{:02}Z",
+                utc.hour, utc.minute, utc.second
+            ))
+            .key("utc-readout")
+            .font(tokens::LABEL)
+            .color(tokens::ink_dim()),
+        )
+        .child(text("·").font(tokens::LABEL).color(tokens::ink_dim()))
+        .child(
+            text(state.clock_line())
+                .key("clock-source")
+                .font(tokens::LABEL)
+                .color(tokens::ink_dim())
+                .truncate()
+                .grow(1.0),
+        );
     // **The banner, not a line of small print.** This sentence is the whole reason the field exists: it
     // says whether the time will be kept or replaced. The block is also what a reader finds at arm's
     // length without hunting for one grey line among five.
@@ -1299,14 +1339,16 @@ fn verdict(state: &State) -> El {
                 ),
         )
         .child(
-            text(format!(
-                "= {:02}:{:02}:{:02}Z",
-                utc.hour, utc.minute, utc.second
-            ))
-            .key("utc-readout")
-            .font(tokens::LABEL)
-            .color(tokens::ink_dim()),
-        );
+            // The word in the banner is Minos's vocabulary. This sentence is what it means for the
+            // fix in front of the operator, so it is said in the same breath as the verdict.
+            text(state.verdict.regime.explanation())
+                .key("regime-explanation")
+                .role("note")
+                .font(tokens::LABEL)
+                .color(tokens::ink())
+                .wrap(),
+        )
+        .child(readout);
     if state.verdict.near_boundary {
         block = block.child(
             text(HEDGE)
@@ -1315,12 +1357,7 @@ fn verdict(state: &State) -> El {
                 .color(tokens::ink_dim()),
         );
     }
-    block.child(
-        text(state.clock_line())
-            .key("clock-source")
-            .font(tokens::LABEL)
-            .color(tokens::ink_dim()),
-    )
+    block
 }
 
 /// `REPORT · 1 OF 2 VESSELS` when the hull has a row, `NOT IN THE BATCH` when it has not. The position is
@@ -1549,19 +1586,17 @@ fn source_note(state: &State) -> El {
         .as_deref()
         .unwrap_or("no note yet");
     let empty = state.desk.batch().source_note.is_none();
-    el().key("source-note")
+    text(note)
+        .key("source-note")
         .role("note")
         .label(format!("Source note, kept on this desk: {note}"))
-        .w_full()
-        .h(tokens::DESK_FIELD_H)
-        .px(tokens::DESK_CONTROL_PAD)
-        .items_center()
-        .border_sides([0.0, 0.0, tokens::HAIRLINE, 0.0], tokens::card_edge())
-        .child(text(note).font(tokens::LABEL).color(if empty {
+        .font(tokens::LABEL)
+        .color(if empty {
             tokens::ink_dim()
         } else {
             tokens::ink()
-        }))
+        })
+        .truncate()
 }
 
 /// The inspector's way into the draft. The same action as the tray's `+ Add vessel`, with the word the
@@ -1609,31 +1644,25 @@ fn update_button(state: &State) -> El {
 /// caret where the keyboard will type. The group's label names the field and its value, because a
 /// reader who cannot see the six cells still has to know what they say.
 fn segments(state: &State) -> El {
-    col()
+    // One line for the whole instant. The six cells keep their own press targets; only the empty row
+    // between the date and the time is gone, which is where the panel used to spend a third of its air.
+    row()
         .key("segments")
         .role("group")
         .label(format!("Observed at {}", state.segments.text()))
         .gap(tokens::GAP)
-        .child(
-            row()
-                .gap(tokens::GAP)
-                .items_center()
-                .child(segment(state, Field::Day))
-                .child(separator("/"))
-                .child(segment(state, Field::Month))
-                .child(separator("/"))
-                .child(segment(state, Field::Year)),
-        )
-        .child(
-            row()
-                .gap(tokens::GAP)
-                .items_center()
-                .child(segment(state, Field::Hour))
-                .child(separator(":"))
-                .child(segment(state, Field::Minute))
-                .child(separator(":"))
-                .child(segment(state, Field::Second)),
-        )
+        .items_center()
+        .child(segment(state, Field::Day))
+        .child(separator("/"))
+        .child(segment(state, Field::Month))
+        .child(separator("/"))
+        .child(segment(state, Field::Year))
+        .child(el().w(tokens::DESK_GROUP_GAP))
+        .child(segment(state, Field::Hour))
+        .child(separator(":"))
+        .child(segment(state, Field::Minute))
+        .child(separator(":"))
+        .child(segment(state, Field::Second))
 }
 
 /// One segment: its digits, and a caret under the one the keyboard is on. The caret is a rule,
@@ -2618,6 +2647,42 @@ mod tests {
     }
 
     #[test]
+    fn a_long_hull_name_stays_inside_the_card_the_row_and_the_sheet() {
+        // Real pictures carry names longer than the wireframe's sample. Every surface cuts them inside
+        // its own edge while the accessible label keeps the whole name.
+        let mut state = scene::state_for("batch");
+        let long = "KRI ABDUL HALIM PERDANAKUSUMA";
+        let mut vessels = state.desk.picker().vessels().to_vec();
+        vessels[0].name = long.to_string();
+        state.desk.set_picture(crate::picker::Picker::new(vessels));
+        let mut held = state.desk.batch().get(1).expect("the row").clone();
+        held.name = long.to_string();
+        state.desk.add_row(held);
+        state.select(1);
+        let runtime = frame_once(state);
+        for (inside, drawn) in [
+            ("tray-card-1", "card-name-1"),
+            ("tray-card-1", "card-detail-1"),
+            ("vessel-row-1", "row-name-1"),
+            ("inspector", "report-name"),
+        ] {
+            let box_ = element(&runtime, inside);
+            let text = element(&runtime, drawn);
+            assert!(
+                right(&text) <= right(&box_) + 0.5,
+                "{drawn} paints past {inside}: text {:?}, box {:?}",
+                text.rect,
+                box_.rect
+            );
+        }
+        assert_eq!(
+            element(&runtime, "card-name-1").text.as_deref(),
+            Some(long),
+            "the cut is visual only: the whole name is still in the element"
+        );
+    }
+
+    #[test]
     fn the_two_commit_controls_share_a_baseline_and_one_is_accent() {
         let runtime = frame_once(scene::state_for("batch"));
         let update = element(&runtime, "update-batch");
@@ -2660,22 +2725,23 @@ mod tests {
         let observed_block = element(&runtime, "observed-block");
         let source = element(&runtime, "source-label");
         let tolerance = 1.0;
+        let last_block = element(&runtime, "last-known-block");
         assert!(
-            last.rect[1] - (bottom(&head) + tokens::HAIRLINE)
+            fix.rect[1] - (bottom(&head) + tokens::HAIRLINE)
                 >= tokens::DESK_SECTION_GAP - tolerance,
-            "the first section is not a section gap below the identity block"
-        );
-        assert!(
-            fix.rect[1] - bottom(&last) >= tokens::DESK_SECTION_GAP - tolerance,
-            "the fix is not a section gap below the last known block"
+            "the fix is not a section gap below the identity block"
         );
         assert!(
             observed.rect[1] - bottom(&fix_block) >= tokens::DESK_SECTION_GAP - tolerance,
             "the time is not a section gap below the fix"
         );
         assert!(
-            source.rect[1] - bottom(&observed_block) >= tokens::DESK_SECTION_GAP - tolerance,
-            "the source note is not a section gap below the verdict"
+            last.rect[1] - bottom(&observed_block) >= tokens::DESK_SECTION_GAP - tolerance,
+            "last known is not a section gap below the verdict"
+        );
+        assert!(
+            source.rect[1] - bottom(&last_block) >= tokens::DESK_SECTION_GAP - tolerance,
+            "the source note is not a section gap below last known"
         );
 
         let label = element(&runtime, "coordinate-latitude-label");
@@ -2729,6 +2795,122 @@ mod tests {
             "the two commit controls do not share a baseline at 1440x730: {} vs {}",
             bottom(&short_update),
             bottom(&short_send)
+        );
+    }
+
+    #[test]
+    fn the_instant_its_clock_and_the_source_are_each_one_line() {
+        // Concision is structural, not a matter of taste: these used to be six stacked grey lines.
+        let runtime = frame_once(scene::state_for("batch"));
+        let utc = element(&runtime, "utc-readout");
+        let clock = element(&runtime, "clock-source");
+        assert_eq!(
+            utc.rect[1], clock.rect[1],
+            "the UTC instant and its clock are not one line: {:?} vs {:?}",
+            utc.rect, clock.rect
+        );
+        let source = element(&runtime, "source-label");
+        let note = element(&runtime, "source-note");
+        assert_eq!(
+            source.rect[1], note.rect[1],
+            "the source promise and its note are not one line: {:?} vs {:?}",
+            source.rect, note.rect
+        );
+        let segments = element(&runtime, "segments");
+        assert!(
+            segments.rect[3] < tokens::DESK_FIELD_H,
+            "the date and the time are still two lines: {:?}",
+            segments.rect
+        );
+    }
+
+    #[test]
+    fn the_backfill_verdict_says_what_it_means_beside_the_banner() {
+        let runtime = frame_once(scene::state_for("batch"));
+        assert_eq!(
+            element(&runtime, "regime").text.as_deref(),
+            Some("backfill — kept as recorded")
+        );
+        let explanation = element(&runtime, "regime-explanation");
+        let words = explanation.text.unwrap_or_default();
+        assert!(
+            words.contains("30 days") && words.contains("Minos keeps your time"),
+            "backfill must be defined in words the operator can act on: {words:?}"
+        );
+        assert!(
+            explanation.rect[1] > bottom(&element(&runtime, "regime")),
+            "the definition must follow the verdict it explains: {:?}",
+            explanation.rect
+        );
+    }
+
+    #[test]
+    fn a_card_selects_its_vessel_and_does_not_remove_it() {
+        let mut runtime = frame_once(scene::state_for("batch"));
+        assert_eq!(
+            element(&runtime, "report-name").text.as_deref(),
+            Some("KRI HALASAN")
+        );
+        let body = element(&runtime, "card-select-1");
+        let x = body.rect[0] + body.rect[2] / 2.0;
+        let y = body.rect[1] + body.rect[3] / 2.0;
+        runtime.pointer_move(x, y);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(0.0);
+        assert_eq!(
+            element(&runtime, "report-name").text.as_deref(),
+            Some("KRI DIPONEGORO"),
+            "the card is a second way into the same selection"
+        );
+        assert!(
+            runtime.find("tray-card-1").is_some(),
+            "selecting from the card must not also exercise remove"
+        );
+        assert_eq!(
+            element(&runtime, "remove-1").label.as_deref(),
+            Some("Remove KRI DIPONEGORO from the batch")
+        );
+    }
+
+    #[test]
+    fn the_selected_hull_is_named_on_the_chart_and_its_fix_is_drawn_differently() {
+        let runtime = frame_once(scene::state_for("batch"));
+        let last_tag = element(&runtime, "hull-tag-3");
+        assert_eq!(last_tag.role, "note");
+        assert!(
+            last_tag
+                .label
+                .as_deref()
+                .is_some_and(|label| label.contains("last known")),
+            "the selected hull's dot must say which fact it marks: {:?}",
+            last_tag.label
+        );
+        assert_eq!(
+            element(&runtime, "hull-3").fill,
+            tokens::accent(),
+            "the selected hull is the accent dot"
+        );
+        assert_eq!(
+            element(&runtime, "draft-ring-1").border_color,
+            Some(tokens::ink_dim()),
+            "another hull's draft must not wear the selected hull's colour"
+        );
+
+        let mut state = scene::state_for("batch");
+        state.select(1);
+        state.add_selected();
+        let runtime = frame_once(state);
+        assert!(
+            element(&runtime, "draft-tag-1")
+                .label
+                .as_deref()
+                .is_some_and(|label| label.contains("fix")),
+            "the selected hull's dashed ring must be named as the fix it is"
+        );
+        assert_eq!(
+            element(&runtime, "draft-ring-1").border_color,
+            Some(tokens::accent())
         );
     }
 
