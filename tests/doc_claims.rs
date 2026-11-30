@@ -525,6 +525,73 @@ fn the_wall_build_takes_the_precompiled_route() {
     );
 }
 
+/// **CI builds the two binaries an operator installs, by the wall's own route** — a claim about three
+/// files at once, and the one that keeps "there are packages on the run" from becoming prose.
+///
+/// The route is the load-bearing half: a release `.deb` built with MapLibre's C++ compiled here at `-O2`
+/// segfaults on its first map frame (#26, #93), and the root `build.rs` refuses it. The script must keep
+/// setting `MLN_PRECOMPILE=1` and clearing `MLN_LOCAL_REPOSITORY`, because `build.rs` reads the
+/// environment and nothing else; a job that stopped calling the script is a wall binary nobody built.
+#[test]
+fn ci_packages_the_wall_and_the_desk_by_the_walls_own_route() {
+    let workflow = read(".github/workflows/ci.yml");
+    let job = job_body(&workflow, "debian").expect(
+        "there is no `debian` job in CI: nothing builds an installable wall or desk, and the artefacts \
+         an operator downloads have no home",
+    );
+
+    // `ubuntu-latest` moves: the runner's glibc is the release floor the package promises (Debian 13,
+    // docs/runbook.md §6), so it is pinned and a bump is a deliberate commit.
+    assert!(
+        !job.contains("runs-on: ubuntu-latest"),
+        "the `debian` job runs on `ubuntu-latest`: the runner's glibc is the oldest Debian the packages \
+         install on, so it is pinned (an `ubuntu-latest` bump silently raises the floor)"
+    );
+
+    let commands = commands_in(job);
+    assert!(
+        commands
+            .iter()
+            .any(|command| command == "scripts/build-debian.sh"),
+        "the `debian` job does not run `scripts/build-debian.sh` — the command that builds and packages \
+         both binaries. Commands run: {commands:#?}"
+    );
+
+    let script = read("scripts/build-debian.sh");
+    for (claim, what) in [
+        (
+            "MLN_PRECOMPILE=1",
+            "MapLibre's C++ from upstream's prebuilt amalgam",
+        ),
+        (
+            "MLN_LOCAL_REPOSITORY=",
+            "the local checkout cleared, which wins over the amalgam (#26)",
+        ),
+        ("--release", "a release profile"),
+        (
+            "--features map",
+            "the map engine, without which a wall draws no picture",
+        ),
+        (
+            "for package in arcons-cc desk",
+            "both applications and not only the wall (#276)",
+        ),
+    ] {
+        assert!(
+            script.contains(claim),
+            "scripts/build-debian.sh no longer has `{claim}`: {what}. A package built another way is the \
+             binary that segfaults five seconds into a wall run while every check stays green (#93)."
+        );
+    }
+
+    let runbook = read("docs/runbook.md");
+    assert!(
+        runbook.contains("scripts/build-debian.sh"),
+        "docs/runbook.md does not tell an operator that the packages come from `scripts/build-debian.sh` \
+         — the same command CI runs, which is what keeps the two from diverging"
+    );
+}
+
 /// **The interaction table is a claim about code, so the document names every state it covers** (#101).
 ///
 /// `tests/transitions.rs` makes the matrix exhaustive over `Interaction` and `Begin`; this makes the *prose*

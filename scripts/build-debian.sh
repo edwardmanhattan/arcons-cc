@@ -17,6 +17,9 @@
 #
 # The phone is not here on purpose: `flutter build apk` and Xcode are the phone's jobs (ADR-0008,
 # docs/verification.md), and a Debian package of an Android APK is a file with nowhere to go.
+#
+# `MAINTAINER='Name <address>'` overrides the control file's `Maintainer:`; the default is a
+# placeholder at `.invalid`, which is the TLD reserved for exactly that, so no real address is invented.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -177,7 +180,8 @@ package arcons-desk desk "Arcons Desk — the shore client that writes the Minos
 rm -rf "$dist"/deb "$dist"/arcons-cc-"$version"-"$arch" "$dist"/arcons-desk-"$version"-"$arch"
 ls -l "$dist"
 
-# What an operator has to install, so a machine without dpkg gets the answer too and not only a .deb.
+# What each binary resolves *here*, for the log: `Depends:` is the table above, and this is what it
+# was derived from — a machine missing one of these lines is what `ldd` on the wall will print.
 for binary in arcons-cc desk; do
   echo
   echo "== $binary =="
