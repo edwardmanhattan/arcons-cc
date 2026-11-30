@@ -54,6 +54,10 @@ pub const DESK_MARK: f32 = 7.0;
 /// The ring around the hull the inspector is for, and around a point the operator has placed.
 pub const DESK_RING: f32 = 22.0;
 
+/// A draft ring is dashed and a last-known ring is solid: two hollow circles of the same colour are not
+/// enough to tell "where it was" from "what you are about to send".
+pub const DESK_DRAFT_DASH: (f32, f32) = (4.0, 3.0);
+
 /// The crosshair the keyboard moves when the chart is armed.
 pub const DESK_CROSSHAIR: f32 = 12.0;
 pub const DESK_CARD_H: f32 = 64.0;

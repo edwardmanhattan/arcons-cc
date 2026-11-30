@@ -648,9 +648,13 @@ fn vessel_row(state: &State, vessel: &Vessel, index: usize, len: usize) -> El {
                 .grow(1.0)
                 .gap(tokens::CARD_GAP)
                 .child(
+                    // A long name is cut with an ellipsis, never pushed past the rail's edge. The row's
+                    // accessible label still carries the whole name (#294's column rule, now its width).
                     text(vessel.name.clone())
+                        .key(format!("row-name-{id_unit}"))
                         .font(tokens::TITLE)
-                        .color(tokens::ink()),
+                        .color(tokens::ink())
+                        .truncate(),
                 )
                 .child(
                     row()
@@ -816,7 +820,8 @@ pub(super) fn tray(state: &State) -> El {
         .child(footer(state).pt(tokens::DESK_PANEL_PAD))
 }
 
-/// One vessel in the draft: the ship, the hull, the regime the row's time earns, and a way to drop it.
+/// One vessel in the draft: the ship, the hull, the regime the row's time earns, a way to select it and a
+/// way to drop it. A pointer can reach the same vessel here as in the rail; the two are one selection.
 fn card(state: &State, held: &Row) -> El {
     let id_unit = held.id_unit;
     let hull = state
@@ -847,24 +852,46 @@ fn card(state: &State, held: &Row) -> El {
                 .w_full()
                 .items_center()
                 .gap(tokens::GAP)
+                // The card's body is the way into the vessel; the remove control is a sibling, not a
+                // child, so a press on × cannot also select. Both lines cut inside the card; the
+                // button's label still says the whole name to a reader.
                 .child(
-                    text(held.name.clone())
-                        .font(tokens::TITLE)
-                        .color(tokens::ink()),
+                    col()
+                        .key(format!("card-select-{id_unit}"))
+                        .role("button")
+                        .label(format!("Select {} from the batch", held.name))
+                        .w_full()
+                        .grow(1.0)
+                        .gap(tokens::DESK_LABEL_GAP)
+                        .hover(tokens::name_plate())
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press(move |state: &mut State| {
+                            state.focus = crate::ui::Focus::List;
+                            state.select(id_unit);
+                        })
+                        .child(
+                            text(held.name.clone())
+                                .key(format!("card-name-{id_unit}"))
+                                .font(tokens::TITLE)
+                                .color(tokens::ink())
+                                .truncate(),
+                        )
+                        .child(
+                            text(format!(
+                                "Hull {hull} · {} · {:02}:{:02}:{:02} WIB",
+                                regime.word(),
+                                civil.hour,
+                                civil.minute,
+                                civil.second
+                            ))
+                            .key(format!("card-detail-{id_unit}"))
+                            .font(tokens::LABEL)
+                            .color(tokens::ink_dim())
+                            .w_full()
+                            .truncate(),
+                        ),
                 )
-                .child(spacer())
                 .child(remove_button(id_unit, held.name.clone())),
-        )
-        .child(
-            text(format!(
-                "Hull {hull} · {} · {:02}:{:02}:{:02} WIB",
-                regime.word(),
-                civil.hour,
-                civil.minute,
-                civil.second
-            ))
-            .font(tokens::LABEL)
-            .color(tokens::ink_dim()),
         )
 }
 

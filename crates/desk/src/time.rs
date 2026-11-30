@@ -62,6 +62,18 @@ impl Regime {
         }
     }
 
+    /// The rule behind the verdict, where the field has room to say it. `sentence` names the verdict;
+    /// this answers "why, and what will Minos do" — a word like *backfill* is jargon until it does.
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::Live => "Under a minute old — the server replaces your time.",
+            Self::Backfill => "A minute to 30 days old — Minos keeps your time.",
+            Self::Refused => "Older than 30 days — Minos refuses the fix.",
+            Self::Future => "Ahead of the server — the desk will not send it.",
+            Self::Unknown => "The server clock has not answered yet.",
+        }
+    }
+
     /// What a **card** says, where the sentence would be four lines: the verdict's name and nothing else.
     ///
     /// The field keeps [`Regime::sentence`] because it is read before a time is sent; a tray card is a

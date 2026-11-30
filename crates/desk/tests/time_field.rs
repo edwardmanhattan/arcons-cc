@@ -101,6 +101,34 @@ fn a_verdict_near_a_boundary_says_it_can_flip() {
 }
 
 #[test]
+fn every_verdict_says_what_it_means() {
+    for regime in [
+        Regime::Live,
+        Regime::Backfill,
+        Regime::Refused,
+        Regime::Future,
+        Regime::Unknown,
+    ] {
+        assert!(
+            !regime.explanation().is_empty(),
+            "{regime:?} has no plain-language explanation"
+        );
+    }
+    assert!(
+        Regime::Backfill
+            .explanation()
+            .contains("Minos keeps your time"),
+        "backfill must be defined by what Minos does with the time, not by the word alone: {}",
+        Regime::Backfill.explanation()
+    );
+    assert!(
+        Regime::Live.explanation().contains("server"),
+        "live must say who replaces the time: {}",
+        Regime::Live.explanation()
+    );
+}
+
+#[test]
 fn every_verdict_has_one_sentence() {
     for regime in [
         Regime::Live,
