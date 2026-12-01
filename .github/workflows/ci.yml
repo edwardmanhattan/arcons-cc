@@ -292,6 +292,12 @@ jobs:
         run: |
           {
             echo '### debian: the artefact'
+            echo
+            # The files are attached to *this* run, under Artifacts — a dispatch run on a branch is easy to
+            # lose among the pull-request runs that skip this job, so the summary links the page.
+            echo "Download **arcons-debian-x86_64** from"
+            echo "[this run's artifacts]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts)"
+            echo '(GitHub keeps them for 90 days).'
             echo '```'
             (cd dist 2>/dev/null && sha256sum ./* 2>/dev/null) || echo 'no dist/ — the build failed above'
             echo '```'
