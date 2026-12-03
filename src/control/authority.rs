@@ -205,6 +205,9 @@ pub fn refused(why: &'static str) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Used by the unix-only socket test below; a Windows build compiles this module and would
+    // otherwise fail `-D unused-imports` (#338).
+    #[cfg(unix)]
     use crate::control::Applied;
     use crate::control::carrier::Loopback;
     use crate::ui::State;
