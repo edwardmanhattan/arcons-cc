@@ -70,6 +70,8 @@ cargo run -- --snap out/frame.png   # Rune's headless snapshot; #9 wraps this in
 cargo run -- --record               # rewrite fixtures/control/: the geometry and the answers a client mirrors (#220, #224)
 cargo run -- ctl pane focus 2      # drive a running wall from another terminal (docs/control.md)
 scripts/conformance.sh fixtures/control/session.jsonl   # replay the recorded exchanges (#224)
+scripts/build-debian.sh          # dist/: the wall and the desk, release with the map, as a tarball and a .deb
+                                 #   (the same command CI's `debian` job runs; needs the prebuilt core)
 ```
 
 ## Rules that are not preferences

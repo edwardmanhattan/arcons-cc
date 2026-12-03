@@ -187,6 +187,122 @@ jobs:
           path: out/*.png
           if-no-files-found: ignore
 
+  # **A wall and a desk an operator can install** — both binaries, release, with the map, as a tarball and a
+  # `.deb`. This job is not the gate and does not run it: `scripts/verify.sh` proves the *code*, and this proves
+  # the code can be **shipped** — that the release route builds against MapLibre's prebuilt core (#26, #93), that
+  # the link needs nothing a Debian box lacks, and that what an operator downloads unpacks and installs.
+  #
+  # It runs on `main` and on demand, not on every pull request: nobody installs a `.deb` from a PR, and an hour of
+  # runner time per push is an hour nobody is watching. A branch that needs one is a `workflow_dispatch`:
+  #
+  #     gh workflow run ci.yml --ref <branch>
+  #
+  # **`ubuntu-24.04`, and it is not a preference.** The glibc a binary links against is the runner's, so the
+  # oldest runner that can *link* the prebuilt core sets the floor for what installs it. 22.04 cannot: the amalgam
+  # refers to `__isoc23_strtol`, `__isoc23_sscanf` and friends — glibc **2.38** — and to a libstdc++ newer than
+  # 22.04's GCC 11, so the release link stops at `undefined symbol: __isoc23_strtol` (the first run of this job
+  # tried it). 24.04 has glibc 2.39 and links it, which makes **Debian 13 (trixie)** the floor: its glibc is 2.41,
+  # and Debian 12 (2.36) is refused at install by the `libc6 (>= …)` the packaging script writes. The archive and
+  # the `apt-get` list are the wall build's own (`docs/build-environment.md`).
+  debian:
+    name: debian
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Rune loads the X keyboard map and MapLibre loads the Vulkan loader at run time, which is why the gate's
+      # own list installs them too. Nothing here renders: the build only has to link.
+      #
+      # The last three are **not ours**: `vendor/maplibre_native/build.rs` emits `-luv -lcurl -lz` for a Linux
+      # core whether it was compiled or prebuilt (lines 986–989), and the amalgam resolves its curl against the
+      # system library — the binary carries a `NEEDED libcurl.so.4`. Without the dev packages the release link
+      # stops at `rust-lld: error: unable to find library -luv`, measured here on the first run of this job.
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libvulkan1 mesa-vulkan-drivers \
+            libuv1-dev libcurl4-openssl-dev zlib1g-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: debian-ubuntu-24.04-x86_64-vulkan
+          # The dependencies take the bulk of this job's time and none of them are what usually fails:
+          # a packaging step that dies at minute nine should not cost another nine on the retry.
+          cache-on-failure: "true"
+
+      # The same asset the macOS map job caches, for the Linux target: 378 MB from GitHub's release CDN, cached
+      # **by revision** so a warm run fetches nothing (`MLN_CORE_LIBRARY_PATH` is handed to the build script, so
+      # no download happens inside `cargo`). Retries, because a 504 is the CDN having a bad minute (#60).
+      - name: the Vulkan core, by revision
+        id: core
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/arcons-cc/mln
+          key: mln-core-core-a33d3f00fb9dbf9117ce18edd799aa0ca5bcce5b-linux-x64-vulkan-v1
+
+      - name: fetch the Vulkan core when the cache is cold
+        if: steps.core.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          REV: core-a33d3f00fb9dbf9117ce18edd799aa0ca5bcce5b
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/arcons-cc/mln"
+          mkdir -p "$dir"
+          base="https://github.com/maplibre/maplibre-native/releases/download/$REV"
+          curl -fL --retry 5 --retry-all-errors --retry-delay 5 \
+            -o "$dir/libmaplibre-native-core-amalgam-linux-x64-vulkan.a" \
+            "$base/libmaplibre-native-core-amalgam-linux-x64-vulkan.a"
+          curl -fL --retry 5 --retry-all-errors --retry-delay 5 \
+            -o "$dir/headers.tar.gz" "$base/maplibre-native-headers.tar.gz"
+          ls -l "$dir"
+
+      # **The release route, the wall's own** (#26, #93): `MLN_PRECOMPILE=1`, the local checkout cleared, and the
+      # amalgam named explicitly. The root `build.rs` refuses release + map on any other route, so a machine that
+      # lost this environment fails here with the command that works rather than linking a binary that segfaults
+      # on its first map frame.
+      - name: build both binaries and package them
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MLN_CORE_LIBRARY_PATH="$HOME/.cache/arcons-cc/mln/libmaplibre-native-core-amalgam-linux-x64-vulkan.a"
+          export MLN_CORE_LIBRARY_HEADERS_PATH="$HOME/.cache/arcons-cc/mln/headers.tar.gz"
+          scripts/build-debian.sh
+
+      # The point of the job: the files leave this run. `dist/` is a plain artefact directory — the script deletes
+      # the unpacked stages, so these two globs are every file it made.
+      - name: the packages a wall and a desk install from
+        uses: actions/upload-artifact@v4
+        with:
+          name: arcons-debian-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+      - name: what was built
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### debian: the artefact'
+            echo
+            # The files are attached to *this* run, under Artifacts — a dispatch run on a branch is easy to
+            # lose among the pull-request runs that skip this job, so the summary links the page.
+            echo "Download **arcons-debian-x86_64** from"
+            echo "[this run's artifacts]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts)"
+            echo '(GitHub keeps them for 90 days).'
+            echo '```'
+            (cd dist 2>/dev/null && sha256sum ./* 2>/dev/null) || echo 'no dist/ — the build failed above'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # The phone's own suite (#217, ADR-0008 decision 2 and 3). It is **not** the wall's gate and does not run it: the
   # two are held together by `fixtures/control/`, which this package reads by path — the same recording
   # `scripts/verify.sh` replays, read as the client's truth rather than the wall's. No Flutter here on purpose: the

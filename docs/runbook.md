@@ -238,6 +238,47 @@ run while every check in the repo stayed green (they all use debug builds).
 Frame cost with this binary, warm, 1080p, render plus RGBA readback: **42.5 ms median** (30.9 ms at
 720p). Debug is 65.2 / 45.5 ms — `docs/research/map-engines.md` has both rows.
 
+### The packages CI builds
+
+An operator does not have to build anything. The `debian` job in `.github/workflows/ci.yml` runs
+`scripts/build-debian.sh` and attaches what it made to the run: a tarball and a `.deb` for **each**
+application — the wall (`arcons-cc`) and the desk (`arcons-desk`, the binary is `/usr/bin/desk`).
+Download them from the run's *Artifacts*; the run's summary carries the sha256 of each file.
+
+The job runs on `main` and on demand, not on every pull request:
+
+```sh
+gh workflow run ci.yml --ref main          # or a branch: --ref <branch>
+gh run watch                               # then Artifacts → arcons-debian-x86_64
+```
+
+They are built on `ubuntu-24.04`, and **Debian 13 (trixie) is the floor** — not a choice, a consequence.
+MapLibre's prebuilt core refers to `__isoc23_strtol` and `__isoc23_sscanf` (glibc 2.38) and to a
+libstdc++ newer than 22.04's GCC 11, so a build on an older runner does not link at all; Debian 12
+(glibc 2.36) is refused cleanly at install by the `libc6 (>= …)` the package declares, instead of
+installing and failing to start.
+
+```sh
+sudo apt install ./arcons-cc_0.1.0_amd64.deb     # or: dpkg -i, then apt-get -f install
+arcons-cc --self-check; echo $?
+```
+
+The `.deb`'s `Depends` is a **table in `scripts/build-debian.sh`**, one row per soname these binaries can
+need, because the list is five rows long and a query (`dpkg -S libgcc_s.so.1`) answers for the 32-bit
+multilib packages too. `libvulkan1` is added by hand: MapLibre loads it at run time, so it appears in no
+`NEEDED` entry. A soname with no row fails the build rather than shipping a package that cannot start.
+
+`libc6` carries a floor read off the binary's own `GLIBC_*` symbols (2.38 or 2.39 on a 24.04 build), so a
+machine whose C library is too old is refused at install with a number in the message. The Vulkan
+**driver** is a `Recommends: mesa-vulkan-drivers`: a machine without one installs the package and
+`--self-check` says what is missing. `--self-check`'s `map seed` row asks
+about the **source tree's** `assets/` path, which an installed binary does not have — the map still
+draws the offline seed, because it is `include_bytes!`d into the binary. That row is a wart, not a
+package problem.
+
+The phone is not packaged here: an APK is an artefact of `phone-android`, and an iOS bundle needs a
+Mac (`docs/verification.md`).
+
 ## 7. What the startup should say
 
 ```
