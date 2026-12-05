@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcons CC deployment — boot architectures for Debian</title>
+<meta name="description" content="Ways to start the native Arcons Command Center binary at boot on Debian: cage, greetd, desktop autologin, sway, X11, and fleet layouts. ASD-STE100 wording. Mermaid diagrams rendered with Pele.">
+<link rel="stylesheet" href="../architecture/style.css">
+<script src="https://cdn.jsdelivr.net/npm/pele@1/dist/pele.global.js" defer></script>
+<script src="../architecture/diagram.js" defer></script>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="wrap">
+    <p class="eyebrow">Arcons Command Center · deployment documentation</p>
+    <h1>Deployment I: boot architectures for Debian</h1>
+    <p class="lede">
+      The wall is a native Linux application. It needs a display server, a compositor, a Vulkan device,
+      and a user session. This page compares the ways to start it at boot on a Debian machine.
+    </p>
+    <p class="meta">
+      This document set gives architectures, not a promise that every path is measured. The repository
+      measures Wayland on Hyprland and calls X11 “not verified here” (<code>docs/runbook.md</code>).
+      <code>cage</code> is the smallest compositor in the same Wayland family. Diagrams rendered with
+      <a href="https://github.com/obsidianmd/pele">Pele</a>.
+    </p>
+    <nav class="doc-nav" aria-label="Deployment pages">
+      <a href="index.html" aria-current="page">Overview</a>
+      <a href="kiosk.html">Kiosk</a>
+      <a href="session.html">Desktop session</a>
+      <a href="fleet.html">Fleet and operations</a>
+      <a href="nix.html">Nix</a>
+      <a href="../architecture/index.html">Architecture</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="needs">
+  <h2>What the machine must provide</h2>
+  <p>
+    The application is not a service that draws nothing. It opens one window and renders with the GPU.
+    A machine with no display server cannot show the wall. A machine with no Vulkan device cannot draw
+    the map.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>need</th><th>why</th><th>check</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Debian 12 or 13, 64-bit x86 or arm64</td><td>the prebuilt MapLibre core is built for these targets</td><td><code>uname -m</code></td></tr>
+        <tr><td>a Wayland compositor or an X11 server</td><td>Rune needs a window surface</td><td><code>echo "$WAYLAND_DISPLAY"</code> or <code>echo "$DISPLAY"</code></td></tr>
+        <tr><td>a Vulkan loader and a driver</td><td>MapLibre draws with Vulkan; Rune uses wgpu</td><td><code>vulkaninfo --summary</code></td></tr>
+        <tr><td><code>libxkbcommon</code></td><td>Rune reads the keyboard layout</td><td><code>ldconfig -p | grep xkbcommon</code></td></tr>
+        <tr><td>a font package</td><td>labels and cards need glyphs</td><td><code>fc-match sans</code></td></tr>
+        <tr><td>a route to Minos</td><td>the picture and the socket come from the deployment</td><td><code>arcons-cc --self-check</code></td></tr>
+        <tr><td>a wall account with <code>read</code></td><td><code>/system/live-feed</code> and <code>/system/units</code> are not optional</td><td>the self-check rows name each missing subject</td></tr>
+        <tr><td>a dedicated user</td><td>the credential, layout, and control socket belong to one user</td><td><code>id wall</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>What “at boot” means for this application</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="boot-stack" role="img" aria-label="Boot stack: firmware, kernel, systemd, logind seat, compositor, arcons-cc, Vulkan, Minos, and files."></div>
+    <figcaption>
+      systemd starts a compositor. The compositor owns the display. The application gets a seat from
+      logind and a surface from the compositor.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="boot-stack-source">flowchart TB
+  FW["firmware and boot loader"] --&gt; KERN["Linux kernel and DRM"]
+  KERN --&gt; SYSTEMD["systemd"]
+  SYSTEMD --&gt; LOGIND["logind&lt;br/&gt;seat and PAM session"]
+  SYSTEMD --&gt; NET["network-online.target"]
+  LOGIND --&gt; COMP["compositor&lt;br/&gt;cage, greetd, sway, or a desktop"]
+  COMP --&gt; APP["arcons-cc&lt;br/&gt;Rune window"]
+  APP --&gt; VK["Vulkan device&lt;br/&gt;MapLibre core"]
+  APP --&gt; MINOS["Minos&lt;br/&gt;REST and live-feed"]
+  APP --&gt; FILES["config, credential,&lt;br/&gt;layout, log"]
+  NET --&gt; APP</pre>
+    </details>
+  </figure>
+
+  <div class="callout warn">
+    <span class="label">A headless server is not a wall</span>
+    <p>
+      A VM with lavapipe can render a test frame. It cannot serve as a wall display for an operator.
+      Use a machine with a real GPU and a monitor.
+    </p>
+  </div>
+</section>
+
+<section id="options">
+  <h2>The options</h2>
+  <p>
+    The options differ in who owns the session and how much software runs before the wall. The smallest
+    option has the fewest failure points.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>#</th><th>architecture</th><th>who starts the wall</th><th>best for</th><th>main limit</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>A</strong></td>
+          <td><code>cage</code> plus a systemd system unit on tty1</td>
+          <td>systemd, as user <code>wall</code></td>
+          <td>one screen, no desktop, boot to wall</td>
+          <td>one application per compositor; multi-output placement is limited</td>
+        </tr>
+        <tr>
+          <td><strong>B</strong></td>
+          <td><code>greetd</code> plus a <code>cage</code> session command</td>
+          <td><code>greetd</code></td>
+          <td>a distribution-standard display manager without a greeter</td>
+          <td>one more daemon; the session command is a wrapper script</td>
+        </tr>
+        <tr>
+          <td><strong>C</strong></td>
+          <td>desktop autologin plus a systemd <em>user</em> unit</td>
+          <td>the desktop session</td>
+          <td>the machine already runs GNOME, KDE, or another desktop</td>
+          <td>the user unit needs the compositor's environment</td>
+        </tr>
+        <tr>
+          <td><strong>D</strong></td>
+          <td>sway or labwc plus an autostart command</td>
+          <td>the compositor</td>
+          <td>several outputs, window rules, a tiling session</td>
+          <td>more configuration; the wall is one window among rules</td>
+        </tr>
+        <tr>
+          <td><strong>E</strong></td>
+          <td>X11 plus <code>xinit</code> in a system unit</td>
+          <td>systemd</td>
+          <td>an older machine that has no Wayland driver</td>
+          <td>X11 is not verified by this repository</td>
+        </tr>
+        <tr>
+          <td><strong>F</strong></td>
+          <td>authority wall plus viewer processes</td>
+          <td>one unit per process</td>
+          <td>more than one screen on one machine</td>
+          <td>the viewer's socket is local to the authority</td>
+        </tr>
+        <tr>
+          <td><strong>G</strong></td>
+          <td>container or VM</td>
+          <td>the container runtime or the hypervisor</td>
+          <td>tests and captures</td>
+          <td>GPU, seat, and display access are not native</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>Choose an architecture</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="choose" role="img" aria-label="Decision tree: one screen or several, desktop or no desktop, then a recommended boot path."></div>
+    <figcaption>
+      Start with the number of screens. Then decide whether the machine must keep a desktop.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="choose-source">flowchart TD
+  A["How many screens?"] --&gt;|"one"| B{"Must the machine keep a desktop?"}
+  A --&gt;|"several on one machine"| C["sway or labwc&lt;br/&gt;one window per output"]
+  A --&gt;|"several machines"| D["one wall per machine&lt;br/&gt;each machine holds a credential"]
+  B --&gt;|"no"| E["cage plus a systemd system unit&lt;br/&gt;option A"]
+  B --&gt;|"yes"| F["desktop autologin plus a user unit&lt;br/&gt;option C"]
+  E --&gt; G["greetd is an alternative&lt;br/&gt;option B"]
+  C --&gt; H["the compositor starts the wall"]
+  D --&gt; I["a remote viewer is not available today"]</pre>
+    </details>
+  </figure>
+</section>
+
+<section id="common">
+  <h2>What every option needs</h2>
+  <p>
+    These steps do not change between the options. Do them before you choose a unit file.
+  </p>
+
+  <h3>1. Build the wall binary on the Debian machine</h3>
+  <p>
+    Do not copy a binary from another distribution. The map build links the system's <code>libuv</code>,
+    <code>libcurl</code>, and <code>zlib</code>, and the C library is part of the contract. The repository
+    has no <code>.deb</code>; a wall is built from source on the machine that runs it.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>Debian</strong> · build packages and runtime packages</figcaption>
+    <pre><code>sudo apt update
+sudo apt install -y build-essential pkg-config git curl ca-certificates \
+  libxkbcommon-dev libvulkan1 mesa-vulkan-drivers \
+  libuv1-dev libcurl4-openssl-dev zlib1g-dev \
+  cage fontconfig fonts-dejavu-core vulkan-tools
+
+# Debian 12 has rustc 1.63; edition 2024 needs 1.85 or later.
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+
+sudo mkdir -p /opt/arcons-cc
+sudo chown "$USER" /opt/arcons-cc
+git clone &lt;repository&gt; /opt/arcons-cc
+cd /opt/arcons-cc
+scripts/build-wall.sh          # → target/release/arcons-cc</code></pre>
+  </figure>
+
+  <p>
+    The examples use the command name <code>arcons-cc</code>. Install one symlink after the build:
+  </p>
+  <pre><code>ln -sf /opt/arcons-cc/target/release/arcons-cc /usr/local/bin/arcons-cc</code></pre>
+
+  <div class="callout">
+    <span class="label">Build in the final path</span>
+    <p>
+      <code>--self-check</code> looks for <code>assets/tiles-cache.seed.sqlite</code> under the directory
+      where the binary was built. The seed is embedded in the binary, but the self-check still reads that
+      path. Build in <code>/opt/arcons-cc</code> and keep the tree. A copied binary from another path
+      reports “map seed invalid” and exits 6.
+    </p>
+  </div>
+
+  <h3>2. Write the configuration and the credential</h3>
+  <figure class="code">
+    <figcaption><strong>$HOME/.config/arcons-cc/</strong> · the two files a wall needs</figcaption>
+    <pre><code># config.toml — no secret in this file
+minos_url      = "https://api.example.internal/api/v1"
+centrifugo_url = "wss://api.example.internal/connection/websocket"
+credentials    = "credentials.toml"
+map_center     = [-6.10, 106.88]
+map_zoom       = 11.0
+stale_after_s  = 300
+
+# credentials.toml — mode 0600, or the wall refuses it
+refresh_token = "…"</code></pre>
+  </figure>
+  <p>
+    The credential file must be mode <code>0600</code>. A file with any group or other permission bit is
+    refused before its contents are read. The wall reads the credential at startup, one time.
+  </p>
+
+  <h3>3. Run the self-check</h3>
+  <figure class="code">
+    <figcaption><strong>the command a unit file runs first</strong></figcaption>
+    <pre><code>/opt/arcons-cc/target/release/arcons-cc --self-check
+echo $?
+# 0 ok · 1 config · 2 credential · 3 login · 4 REST · 5 socket · 6 seed</code></pre>
+  </figure>
+
+  <h3>4. Start the wall only after a successful check</h3>
+  <p>
+    A unit file must use <code>--self-check</code> in <code>ExecStartPre=</code>. A wall with a refused
+    credential must not open a window. A wall that shows an old picture is worse than a wall that shows
+    nothing and retries.
+  </p>
+
+  <h3>5. Make the network order real</h3>
+  <p>
+    <code>network-online.target</code> does nothing by itself. The network manager must provide a
+    wait-online unit. Check the units on the machine:
+  </p>
+  <pre><code>systemctl list-unit-files '*wait-online*'
+systemctl status NetworkManager-wait-online.service   # or systemd-networkd-wait-online</code></pre>
+  <p>
+    If the network is not ready, the self-check fails and systemd retries. That is the correct
+    behaviour, but the log will show a restart loop until the route exists.
+  </p>
+</section>
+
+<section id="next">
+  <h2>Read next</h2>
+  <div class="next">
+    <a href="kiosk.html">
+      <strong>Kiosk</strong>
+      <span>The recommended single-screen unit: cage, logind, tty1, and a full unit file.</span>
+    </a>
+    <a href="session.html">
+      <strong>Desktop session</strong>
+      <span>Autologin, systemd user units, greetd, sway, and X11.</span>
+    </a>
+    <a href="fleet.html">
+      <strong>Fleet and operations</strong>
+      <span>Authority and viewers, updates, health checks, and credential rotation.</span>
+    </a>
+    <a href="nix.html">
+      <strong>Nix</strong>
+      <span>One pinned package for Debian, and the same package as a NixOS appliance.</span>
+    </a>
+    <a href="../architecture/index.html">
+      <strong>Architecture</strong>
+      <span>The runtime, the picture, the control plane, and the gate.</span>
+    </a>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>
+      This page uses ASD-STE100 wording. The sentences are short. The verbs are active. The terms are
+      the project's terms.
+    </p>
+    <p>
+      The diagrams are rendered with <a href="https://github.com/obsidianmd/pele">Pele</a> (MIT), loaded
+      from jsDelivr. If Pele does not load, open “Diagram source” below each diagram.
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcons CC deployment — the kiosk architecture</title>
+<meta name="description" content="A single-screen Debian kiosk: cage, logind, tty1, a systemd system unit, and the full unit file for Arcons Command Center. ASD-STE100 wording. Mermaid diagrams rendered with Pele.">
+<link rel="stylesheet" href="../architecture/style.css">
+<script src="https://cdn.jsdelivr.net/npm/pele@1/dist/pele.global.js" defer></script>
+<script src="../architecture/diagram.js" defer></script>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="wrap">
+    <p class="eyebrow">Arcons Command Center · deployment documentation</p>
+    <h1>Deployment II: the kiosk architecture</h1>
+    <p class="lede">
+      This is the smallest architecture. Debian boots, systemd opens a seat on tty1, cage owns the
+      screen, and the wall is the only application. There is no desktop and no login prompt.
+    </p>
+    <p class="meta">
+      Measured display path: Wayland with <code>cage</code>. The app's <code>--fullscreen</code> flag is
+      verified on Hyprland/Wayland in <code>docs/runbook.md</code>; cage is the same Wayland family.
+      Diagrams rendered with <a href="https://github.com/obsidianmd/pele">Pele</a>.
+    </p>
+    <nav class="doc-nav" aria-label="Deployment pages">
+      <a href="index.html">Overview</a>
+      <a href="kiosk.html" aria-current="page">Kiosk</a>
+      <a href="session.html">Desktop session</a>
+      <a href="fleet.html">Fleet and operations</a>
+      <a href="nix.html">Nix</a>
+      <a href="../architecture/index.html">Architecture</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="shape">
+  <h2>The shape</h2>
+  <p>
+    systemd is process 1. It starts the network wait, opens a session for user <code>wall</code>, and
+    starts <code>cage</code>. Cage is a Wayland compositor for one application. Cage starts
+    <code>arcons-cc</code>. The application asks logind for the seat and asks the compositor for a
+    surface.
+  </p>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>One screen, one application</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="kiosk-stack" role="img" aria-label="Kiosk stack: systemd, logind seat on tty1, cage compositor, arcons-cc, Vulkan, Minos, and files."></div>
+    <figcaption>
+      The unit runs one main process, <code>cage</code>. Cage runs one child, the wall. systemd stops
+      the whole control group in order.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="kiosk-stack-source">flowchart TB
+  S["systemd&lt;br/&gt;arcons-cc.service"] --&gt; L["logind&lt;br/&gt;active session on tty1"]
+  S --&gt; N["network-online.target"]
+  L --&gt; C["cage&lt;br/&gt;Wayland compositor"]
+  C --&gt; A["arcons-cc&lt;br/&gt;the only client"]
+  A --&gt; V["Vulkan device"]
+  A --&gt; M["Minos"]
+  A --&gt; F["/home/wall/.config/arcons-cc&lt;br/&gt;layout and log"]
+  N --&gt; A</pre>
+    </details>
+  </figure>
+
+  <p>
+    The main process is not the wall. It is <code>cage</code>. That is deliberate. systemd must own the
+    compositor, because the compositor owns the seat and the display. The wall is a child of cage.
+  </p>
+</section>
+
+<section id="prepare">
+  <h2>Prepare the machine</h2>
+  <p>
+    Install Debian without a desktop task. Select <code>SSH server</code> and <code>standard system
+    utilities</code> only. Then log in as an administrator.
+  </p>
+
+  <h3>1. Install the packages</h3>
+  <figure class="code">
+    <figcaption><strong>root</strong> · build, runtime, compositor, and fonts</figcaption>
+    <pre><code>apt update
+apt install -y build-essential pkg-config git curl ca-certificates \
+  libxkbcommon-dev libvulkan1 mesa-vulkan-drivers \
+  libuv1-dev libcurl4-openssl-dev zlib1g-dev \
+  cage fontconfig fonts-dejavu-core vulkan-tools</code></pre>
+  </figure>
+
+  <h3>2. Create the wall user</h3>
+  <figure class="code">
+    <figcaption><strong>root</strong> · one user for the credential, the arrangement, and the socket</figcaption>
+    <pre><code>adduser --disabled-password --gecos "Arcons wall" wall
+passwd -l wall          # no interactive login
+id wall</code></pre>
+  </figure>
+  <p>
+    Do not run the wall as <code>root</code>. The layout, the settings, the devices file, and the control
+    socket belong to one user. A service that changes user cannot find the previous arrangement.
+  </p>
+
+  <h3>3. Build the wall in its final path</h3>
+  <figure class="code">
+    <figcaption><strong>as root</strong> · make the directory and enter the wall account</figcaption>
+    <pre><code>mkdir -p /opt/arcons-cc
+chown wall:wall /opt/arcons-cc
+su - wall</code></pre>
+  </figure>
+  <figure class="code">
+    <figcaption><strong>as wall</strong> · install Rust and build at <code>/opt/arcons-cc</code></figcaption>
+    <pre><code>curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+git clone &lt;repository&gt; /opt/arcons-cc
+cd /opt/arcons-cc
+scripts/build-wall.sh</code></pre>
+  </figure>
+  <figure class="code">
+    <figcaption><strong>as root</strong> · one command name for an operator</figcaption>
+    <pre><code>ln -sf /opt/arcons-cc/target/release/arcons-cc /usr/local/bin/arcons-cc</code></pre>
+  </figure>
+  <p>
+    Use <code>scripts/build-wall.sh</code>. A plain release build is refused on purpose. The script
+    uses the prebuilt MapLibre amalgam. A local C++ build at <code>-O2</code> crashes on the first map
+    frame (ticket #26).
+  </p>
+
+  <div class="callout warn">
+    <span class="label">Keep the build tree</span>
+    <p>
+      The self-check reads <code>/opt/arcons-cc/assets/tiles-cache.seed.sqlite</code>. The seed is also
+      embedded in the binary, but the check still uses the build path. If you delete the tree, the
+      service fails at <code>ExecStartPre</code> with exit 6.
+    </p>
+  </div>
+
+  <h3>4. Write the configuration and credential</h3>
+  <figure class="code">
+    <figcaption><strong>as wall</strong> · the two files</figcaption>
+    <pre><code>install -d -m 700 /home/wall/.config/arcons-cc
+install -m 600 /dev/stdin /home/wall/.config/arcons-cc/config.toml &lt;&lt;'TOML'
+minos_url      = "https://api.example.internal/api/v1"
+centrifugo_url = "wss://api.example.internal/connection/websocket"
+credentials    = "credentials.toml"
+map_center     = [-6.10, 106.88]
+map_zoom       = 11.0
+stale_after_s  = 300
+TOML
+
+install -m 600 /dev/stdin /home/wall/.config/arcons-cc/credentials.toml &lt;&lt;'TOML'
+refresh_token = "…"
+TOML</code></pre>
+  </figure>
+
+  <h3>5. Run the self-check</h3>
+  <figure class="code">
+    <figcaption><strong>as wall</strong> · stop here if the exit code is not 0</figcaption>
+    <pre><code>/opt/arcons-cc/target/release/arcons-cc --self-check
+echo $?</code></pre>
+  </figure>
+  <p>
+    The exit code is the first failure: 1 config, 2 credential, 3 login, 4 REST read, 5 socket, 6 map
+    seed. A code 3 at boot usually means the route or the network wait is not ready.
+  </p>
+</section>
+
+<section id="unit">
+  <h2>The systemd unit</h2>
+  <p>
+    The unit runs on tty1. <code>PAMName=login</code> is the important line. It opens a logind session,
+    and that session gives user <code>wall</code> access to the display device. The unit also conflicts
+    with the normal tty1 login, so a getty cannot take the seat from cage.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>/etc/systemd/system/arcons-cc.service</strong></figcaption>
+    <pre><code>[Unit]
+Description=Arcons Command Center kiosk
+After=systemd-user-sessions.service network-online.target
+Wants=network-online.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=wall
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+WorkingDirectory=/home/wall
+Environment=RUST_LOG=info
+
+ExecStartPre=/opt/arcons-cc/target/release/arcons-cc --self-check
+ExecStart=/usr/bin/cage -- /opt/arcons-cc/target/release/arcons-cc \
+  --fullscreen --no-decorations \
+  --log-file /home/wall/.local/state/arcons-cc/wall.log
+
+Restart=always
+RestartSec=15
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>directive</th><th>why it is there</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>After=systemd-user-sessions.service</code></td><td>wait until logind accepts sessions</td></tr>
+        <tr><td><code>Wants=network-online.target</code></td><td>do not race the route to Minos</td></tr>
+        <tr><td><code>Conflicts=getty@tty1.service</code></td><td>the getty cannot share the seat with cage</td></tr>
+        <tr><td><code>User=wall</code></td><td>one owner for credential, layout, socket, and log</td></tr>
+        <tr><td><code>PAMName=login</code></td><td>opens the logind session that grants the display device</td></tr>
+        <tr><td><code>TTYPath=/dev/tty1</code></td><td>the session is attached to the first virtual terminal</td></tr>
+        <tr><td><code>StandardInput=tty</code></td><td>cage receives the terminal it owns</td></tr>
+        <tr><td><code>ExecStartPre=… --self-check</code></td><td>a refused credential never opens a window</td></tr>
+        <tr><td><code>Restart=always</code></td><td>a clean exit or a crash returns to the wall</td></tr>
+        <tr><td><code>RestartSec=15</code></td><td>a slow network is a short wait, not a hot loop</td></tr>
+        <tr><td><code>TimeoutStopSec=10</code></td><td>longer than the app's 5 s quit deadline</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout">
+    <span class="label">Why not a user unit here</span>
+    <p>
+      A systemd user unit needs a graphical session to exist first. On a base Debian machine with no
+      desktop, no process starts that session. This unit starts the compositor and the session itself.
+    </p>
+  </div>
+</section>
+
+<section id="enable">
+  <h2>Enable the unit and test</h2>
+  <figure class="code">
+    <figcaption><strong>root</strong> · install, enable, and start</figcaption>
+    <pre><code>install -m 644 arcons-cc.service /etc/systemd/system/arcons-cc.service
+systemctl daemon-reload
+systemctl disable --now getty@tty1.service
+systemctl enable --now arcons-cc.service
+systemctl status arcons-cc.service</code></pre>
+  </figure>
+
+  <p>
+    The status must show <code>active (running)</code>. The session must be active:
+  </p>
+  <figure class="code">
+    <figcaption><strong>root</strong> · the seat is the thing to check first</figcaption>
+    <pre><code>loginctl list-sessions
+loginctl show-session "$(loginctl list-sessions --no-legend | awk '$3=="wall" {print $1; exit}')" \
+  -p Active -p Type -p Seat -p TTY
+journalctl -u arcons-cc.service -b --no-pager | tail -40</code></pre>
+  </figure>
+
+  <p>
+    The application writes its own log as well. The unit sends stderr to the journal, and
+    <code>--log-file</code> writes the same lines to a file that survives a journal rotation:
+  </p>
+  <pre><code>tail -40 /home/wall/.local/state/arcons-cc/wall.log</code></pre>
+
+  <h3>What a healthy start says</h3>
+  <figure class="code">
+    <figcaption><strong>the log</strong> · the lines to read first</figcaption>
+    <pre><code>arcons-cc: the map renders through /usr/share/vulkan/icd.d/… — the integrated GPU
+INFO minos https://… (refresh token from file) · socket wss://… · stale after 300 s
+INFO first map frame in … ms
+INFO control plane listening on /run/user/1000/arcons-cc/control.sock</code></pre>
+  </figure>
+
+  <p>
+    <code>first map frame</code> is measured from process start. On the reference machine it is 1.6 to
+    2.3 s. A slower machine has a larger number, but the line must exist.
+  </p>
+</section>
+
+<section id="boot">
+  <h2>The boot sequence</h2>
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>From power to the first map frame</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="kiosk-boot" role="img" aria-label="Sequence: firmware, systemd, network wait, logind session, self-check against Minos, cage, arcons-cc, first frame."></div>
+    <figcaption>
+      A failed self-check stops the start. systemd waits 15 s and tries again.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="kiosk-boot-source">sequenceDiagram
+  autonumber
+  participant F as firmware
+  participant S as systemd
+  participant N as network
+  participant L as logind
+  participant A as arcons-cc
+  participant M as Minos
+  participant C as cage
+
+  F-&gt;&gt;S: boot
+  S-&gt;&gt;N: wait for the route
+  N--&gt;&gt;S: online
+  S-&gt;&gt;L: open session for wall on tty1
+  L--&gt;&gt;S: seat and runtime directory
+  S-&gt;&gt;A: --self-check
+  A-&gt;&gt;M: sign in, read, subscribe
+  M--&gt;&gt;A: accepted
+  A--&gt;&gt;S: exit 0
+  S-&gt;&gt;C: start cage
+  C-&gt;&gt;A: launch the wall
+  A-&gt;&gt;A: first map frame
+  A--&gt;&gt;C: window image
+  C--&gt;&gt;F: pixels on the panel</pre>
+    </details>
+  </figure>
+</section>
+
+<section id="failures">
+  <h2>When the wall does not start</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>symptom</th><th>cause</th><th>check</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>status=2</code></td><td>the credential file is not mode 0600</td><td><code>stat -c '%a %n' /home/wall/.config/arcons-cc/credentials.toml</code></td></tr>
+        <tr><td><code>status=3</code></td><td>login failed: route, DNS, certificate, or token</td><td><code>--self-check</code>; <code>curl -I</code> the Minos base URL</td></tr>
+        <tr><td><code>status=4</code></td><td>a REST read failed, often a missing <code>read</code> action</td><td>the self-check row names the subject</td></tr>
+        <tr><td><code>status=5</code></td><td>the socket was refused</td><td><code>journalctl -u arcons-cc</code>; refusal 101/103/107</td></tr>
+        <tr><td><code>status=6</code></td><td>the seed path is missing</td><td>keep <code>/opt/arcons-cc/assets/</code></td></tr>
+        <tr><td>cage starts, no window</td><td>no seat, no DRM device, or a bad Vulkan driver</td><td><code>loginctl show-session … -p Active</code>; <code>vulkaninfo --summary</code></td></tr>
+        <tr><td>cage exits at once</td><td>no <code>XDG_RUNTIME_DIR</code>; the PAM session did not open</td><td><code>loginctl show-session … -p Active -p RuntimePath</code></td></tr>
+        <tr><td>a black map, markers present</td><td>the offline seed is not usable</td><td><code>--probe-map</code>; then <code>--self-check</code></td></tr>
+        <tr><td>the unit restarts every 15 s</td><td>the network is not online, or Minos is down</td><td><code>journalctl -u arcons-cc</code>; <code>systemctl status NetworkManager-wait-online</code></td></tr>
+        <tr><td>no input</td><td>libinput has no permission for the seat</td><td>the active logind session; <code>id wall</code> groups</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <span class="label">Do not weaken the check</span>
+    <p>
+      If <code>--self-check</code> fails, fix the cause. Do not remove it from
+      <code>ExecStartPre</code>. A wall that opens with a refused credential shows a picture nobody can
+      trust.
+    </p>
+  </div>
+</section>
+
+<section id="limits">
+  <h2>What this architecture does not do</h2>
+  <ul>
+    <li>It does not provide a desktop. There is no file manager, terminal, or browser on tty1.</li>
+    <li>It does not place windows on separate outputs. Cage gives its one client the display.</li>
+    <li>It does not support a second wall on the same seat. Use another machine or another seat.</li>
+    <li>It does not restart a wedged GPU process. systemd restarts a process that exits. A process that
+      is alive but not drawing stays alive; the log's <code>alive</code> line and the map frame counter
+      are the evidence.</li>
+  </ul>
+
+  <div class="callout ok">
+    <span class="label">Check this architecture</span>
+    <p>
+      Reboot the machine with the monitor connected. The wall must appear without a login. Then run
+      <code>systemctl stop arcons-cc</code> and check that the unit exits 0 within 10 s. Start it again.
+      The arrangement must come back from <code>layout.toml</code>.
+    </p>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>
+      This page uses ASD-STE100 wording. The sentences are short. The verbs are active. The terms are
+      the project's terms.
+    </p>
+    <p>
+      The diagrams are rendered with <a href="https://github.com/obsidianmd/pele">Pele</a> (MIT), loaded
+      from jsDelivr. If Pele does not load, open “Diagram source” below each diagram.
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>

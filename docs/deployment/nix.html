@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcons CC deployment — Nix on Debian and NixOS</title>
+<meta name="description" content="Two Nix worlds for Arcons Command Center: a reproducible package on Debian, and a declarative NixOS appliance. Examples, derivations, modules, and the seed-path blocker. ASD-STE100 wording.">
+<link rel="stylesheet" href="../architecture/style.css">
+<script src="https://cdn.jsdelivr.net/npm/pele@1/dist/pele.global.js" defer></script>
+<script src="../architecture/diagram.js" defer></script>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="wrap">
+    <p class="eyebrow">Arcons Command Center · deployment documentation</p>
+    <h1>Deployment V: Nix on Debian, and NixOS</h1>
+    <p class="lede">
+      Nix can build the wall in both worlds. On Debian, Nix builds a pinned binary and Debian still
+      owns boot. On NixOS, Nix also owns boot, users, the unit, and rollback. The package is the same.
+    </p>
+    <p class="meta">
+      This page gives a design and working examples. It is not a tested Nix package: the derivation
+      needs the hashes and the seed-path patch shown below. The Debian path and the NixOS path share the
+      same package. Diagrams rendered with <a href="https://github.com/obsidianmd/pele">Pele</a>.
+    </p>
+    <nav class="doc-nav" aria-label="Deployment pages">
+      <a href="index.html">Overview</a>
+      <a href="kiosk.html">Kiosk</a>
+      <a href="session.html">Desktop session</a>
+      <a href="fleet.html">Fleet and operations</a>
+      <a href="nix.html" aria-current="page">Nix</a>
+      <a href="../architecture/index.html">Architecture</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="verdict">
+  <h2>Short answer</h2>
+  <div class="cards">
+    <div class="card">
+      <h3>Nix on Debian</h3>
+      <p>
+        A good build tool and a good cache. It pins Rune, MapLibre, and the Rust graph. Debian still
+        owns the kernel, GPU driver, seat, compositor, systemd unit, and secrets. The gain is
+        reproducibility, not system management.
+      </p>
+    </div>
+    <div class="card">
+      <h3>NixOS</h3>
+      <p>
+        The same package plus the system. One flake describes the wall, the user, the unit, the
+        compositor, and the kernel parameters. Generations give atomic upgrade and rollback. The cost
+        is a larger operational change and more GPU knowledge.
+      </p>
+    </div>
+  </div>
+
+  <p>
+    Use Nix on Debian when Debian is a requirement or when the fleet is already Debian. Use NixOS when
+    you control the whole appliance and want one file to rebuild it. Do not do both at the same time.
+    Start with the package on Debian; the NixOS module consumes the same package later.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>question</th><th>Nix on Debian</th><th>NixOS</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>who builds the wall?</td><td>Nix, from a pinned flake</td><td>Nix, from the same flake</td></tr>
+        <tr><td>who owns boot and the seat?</td><td>Debian systemd and logind</td><td>NixOS</td></tr>
+        <tr><td>who owns the compositor?</td><td>Debian package or Nix profile</td><td>NixOS module</td></tr>
+        <tr><td>rollback of the binary</td><td>Nix profile generation</td><td>NixOS generation</td></tr>
+        <tr><td>rollback of the unit or user</td><td>Debian change, separate</td><td>NixOS generation</td></tr>
+        <tr><td>GPU driver</td><td>Debian</td><td>NixOS hardware module</td></tr>
+        <tr><td>secret storage</td><td>Debian file or systemd credential</td><td>systemd credential plus sops or agenix</td></tr>
+        <tr><td>operational change</td><td>small</td><td>large</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="worlds">
+  <h2>One package, two consumers</h2>
+  <p>
+    The package is the boundary. It produces one store path with the wall, its wrapper, and the seed.
+    Debian points a unit at a profile symlink. NixOS points a module at the package path.
+  </p>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>The two Nix worlds</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="nix-worlds" role="img" aria-label="One flake feeds a Nix package; on Debian a profile and a Debian systemd unit consume it; on NixOS a module and a generation consume it."></div>
+    <figcaption>
+      The package is shared. The boot owner is not. A change to the package reaches both worlds, but
+      only NixOS rolls back the unit with it.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="nix-worlds-source">flowchart LR
+  subgraph Source["one source tree"]
+    FLAKE["flake.nix"]
+    PKG["arcons-cc.nix"]
+    PATCH["seed-path.patch"]
+  end
+
+  subgraph Debian["Debian + Nix"]
+    NIX["Nix daemon"]
+    PROFILE["/nix/var/nix/profiles/arcons-cc"]
+    DUNIT["Debian systemd unit&lt;br/&gt;cage + wall"]
+  end
+
+  subgraph NixOS["NixOS"]
+    MOD["NixOS module"]
+    GEN["system generation"]
+    NUNIT["systemd unit&lt;br/&gt;cage + wall"]
+  end
+
+  FLAKE --&gt; PKG
+  PATCH --&gt; PKG
+  PKG --&gt; NIX
+  NIX --&gt; PROFILE
+  PROFILE --&gt; DUNIT
+  PKG --&gt; MOD
+  MOD --&gt; GEN
+  GEN --&gt; NUNIT</pre>
+    </details>
+  </figure>
+</section>
+
+<section id="package">
+  <h2>The shared derivation</h2>
+  <p>
+    The derivation has four jobs: fetch the prebuilt MapLibre core, make Cargo's pinned git graph
+    available offline, build the release binary with the map feature, and install the seed where the
+    self-check can find it.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>nix/arcons-cc.nix</strong> · a sketch with the real inputs</figcaption>
+    <pre><code>{ lib, stdenv, rustPlatform, fetchurl, makeWrapper, pkg-config
+, libxkbcommon, wayland, vulkan-loader, libuv, curl, zlib, fontconfig }:
+
+let
+  rev = "core-a33d3f00fb9dbf9117ce18edd799aa0ca5bcce5b";
+  base = "https://github.com/maplibre/maplibre-native/releases/download/${rev}";
+  core = fetchurl {
+    url = "${base}/libmaplibre-native-core-amalgam-linux-x64-vulkan.a";
+    hash = lib.fakeHash; # replace after nix-prefetch-url
+  };
+  headers = fetchurl {
+    url = "${base}/maplibre-native-headers.tar.gz";
+    hash = lib.fakeHash;
+  };
+  runeHash = lib.fakeHash; # replace after nix-prefetch-git
+in
+rustPlatform.buildRustPackage {
+  pname = "arcons-cc";
+  version = "0.1.0";
+  src = lib.cleanSource ../.;
+  patches = [ ./seed-path.patch ];
+
+  cargoLock = {
+    lockFile = ../Cargo.lock;
+    outputHashes = {
+      # One entry per git revision, not per crate: all Rune workspace
+      # crates share this revision and therefore this hash.
+      "rune-0.0.1" = runeHash;
+    };
+  };
+
+  nativeBuildInputs = [ pkg-config makeWrapper ];
+  buildInputs = [
+    libxkbcommon wayland vulkan-loader libuv curl zlib fontconfig
+    stdenv.cc.cc.lib
+  ];
+
+  cargoBuildFlags = [ "--features" "map" ];
+  MLN_PRECOMPILE = "1";
+  MLN_LOCAL_REPOSITORY = "";
+  MLN_CORE_LIBRARY_PATH = "${core}";
+  MLN_CORE_LIBRARY_HEADERS_PATH = "${headers}";
+  doCheck = false;
+
+  postInstall = ''
+    install -Dm644 assets/tiles-cache.seed.sqlite \
+      $out/share/arcons-cc/tiles-cache.seed.sqlite
+    wrapProgram $out/bin/arcons-cc \
+      --set ARCONS_SEED_PATH $out/share/arcons-cc/tiles-cache.seed.sqlite
+  '';
+}</code></pre>
+  </figure>
+
+  <p>
+    The core is a fixed-output derivation. Nix downloads it once, checks the hash, and caches it. The
+    build script then receives the two paths it already supports, so the sandbox never downloads the
+    378 MiB asset. This is the same route <code>docs/research/portability.md</code> names for Nix. An
+    arm64 machine uses the <code>aarch64-linux</code> package and the
+    <code>amalgam-linux-arm64</code> asset; the rest of the derivation is the same.
+  </p>
+
+  <h3>The seed-path patch is a prerequisite</h3>
+  <p>
+    <code>--self-check</code> looks for <code>assets/tiles-cache.seed.sqlite</code> under the path where
+    the binary was compiled. In a Nix sandbox that path is <code>/build/…</code> and it is gone at run
+    time. The seed is embedded, but the check still fails with exit 6. Patch the path once:
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>nix/seed-path.patch</strong> · a runtime override, with the old path as the fallback</figcaption>
+    <pre><code>--- a/src/map/mod.rs
++++ b/src/map/mod.rs
+@@ -36,7 +36,11 @@
+ 
+ /// The seed's path in the source tree.
+ pub fn seed_path() -&gt; PathBuf {
+-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(SEED_FILE)
++    std::env::var_os("ARCONS_SEED_PATH")
++        .map(PathBuf::from)
++        .unwrap_or_else(|| {
++            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(SEED_FILE)
++        })
+ }
+ 
+ /// Whether the seed is present and plausibly a cache. The size is checked because a zero-byte file</code></pre>
+  </figure>
+
+  <p>
+    A native Debian build still works: the variable is absent and the old fallback is used. A Nix
+    build sets the variable in the wrapper. A packaging ticket should carry this patch, or the source
+    should make the seed check runtime-safe by design.
+  </p>
+
+  <div class="callout warn">
+    <span class="label">The Rune hash is the real cost</span>
+    <p>
+      Rune is a git dependency with many workspace crates. Nix needs <strong>one</strong> source hash
+      per git revision, not one per crate: <code>outputHashes</code> maps a crate name to its revision,
+      and every crate from that revision then uses the same hash. A Rune bump changes the hash. The
+      repository already treats a Rune bump as a deliberate commit; the Nix hash joins it.
+    </p>
+  </div>
+
+  <h3>The build does not run the gate</h3>
+  <p>
+    <code>doCheck = false</code> keeps the package build small. The gate is
+    <code>scripts/verify.sh</code> in the source tree. It renders captures and runs budgets. A package
+    build and a gate run answer different questions.
+  </p>
+</section>
+
+<section id="debian">
+  <h2>World one: Nix on Debian</h2>
+  <p>
+    Debian keeps the kernel, the driver, the seat, the compositor, and the systemd unit. Nix supplies a
+    pinned binary and its runtime libraries. The unit from the kiosk page changes one path.
+  </p>
+
+  <h3>Install Nix</h3>
+  <figure class="code">
+    <figcaption><strong>root</strong> · multi-user Nix, and flakes</figcaption>
+    <pre><code>sh &lt;(curl -L https://nixos.org/nix/install) --daemon
+printf 'experimental-features = nix-command flakes\n' \
+  | tee -a /etc/nix/nix.conf
+systemctl status nix-daemon</code></pre>
+  </figure>
+
+  <p>
+    The official installer writes <code>/nix</code> and a <code>nix-daemon</code> unit. Debian's
+    <code>nix-bin</code> package is an alternative when the release has a recent version. The wall
+    needs <code>nix-command</code> and <code>flakes</code> for this design.
+  </p>
+
+  <h3>Build and install a profile</h3>
+  <figure class="code">
+    <figcaption><strong>as a builder</strong> · build the flake output</figcaption>
+    <pre><code>cd /opt/arcons-cc
+nix build .#arcons-cc
+./result/bin/arcons-cc --version</code></pre>
+  </figure>
+
+  <figure class="code">
+    <figcaption><strong>root</strong> · a system profile the unit can name</figcaption>
+    <pre><code>nix profile add \
+  --profile /nix/var/nix/profiles/arcons-cc \
+  .#arcons-cc
+
+ls -l /nix/var/nix/profiles/arcons-cc/bin/arcons-cc</code></pre>
+  </figure>
+
+  <p>
+    The profile is a stable path. The store path behind it is immutable. A garbage collection keeps
+    the profile and its closure, so the wall does not lose its binary.
+  </p>
+
+  <h3>Point the Debian unit at the profile</h3>
+  <figure class="code">
+    <figcaption><strong>/etc/systemd/system/arcons-cc.service</strong> · the Nix path, Debian boot</figcaption>
+    <pre><code>[Unit]
+Description=Arcons Command Center kiosk
+After=systemd-user-sessions.service network-online.target
+Wants=network-online.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=wall
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+WorkingDirectory=/home/wall
+
+ExecStartPre=/nix/var/nix/profiles/arcons-cc/bin/arcons-cc --self-check
+ExecStart=/usr/bin/cage -- /nix/var/nix/profiles/arcons-cc/bin/arcons-cc \
+  --fullscreen --no-decorations \
+  --log-file /home/wall/.local/state/arcons-cc/wall.log
+
+Restart=always
+RestartSec=15
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+  </figure>
+
+  <p>
+    The wrapper sets <code>ARCONS_SEED_PATH</code>, so the self-check reads the seed that the package
+    installed. Debian still owns the credential, the configuration, the layout, the seat, and the
+    network. Nix owns only the binary and its libraries.
+  </p>
+
+  <h3>Update and roll back the binary</h3>
+  <figure class="code">
+    <figcaption><strong>root</strong> · a profile generation is the rollback unit</figcaption>
+    <pre><code>nix profile upgrade --profile /nix/var/nix/profiles/arcons-cc
+systemctl restart arcons-cc.service
+
+# later, if the new binary is wrong:
+nix profile rollback --profile /nix/var/nix/profiles/arcons-cc
+systemctl restart arcons-cc.service</code></pre>
+  </figure>
+
+  <p>
+    This rollback covers the binary and its libraries. It does not cover a Debian kernel change, a
+    compositor change, a unit change, or a GPU driver change. Those remain Debian operations. That is
+    the difference between Nix on Debian and NixOS.
+  </p>
+
+  <div class="callout">
+    <span class="label">Vulkan and fonts on Debian</span>
+    <p>
+      The Nix binary links a Nix Vulkan loader. The driver stays on Debian. The app scans
+      <code>/usr/share/vulkan/icd.d</code>, so the integrated GPU is normally found. If it is not, set
+      <code>ARCONS_MAP_VK_DRIVER=/usr/share/vulkan/icd.d/intel_icd.json</code> in the unit. Fonts come
+      from Debian's fontconfig; test one capture or one screen before a rollout.
+    </p>
+  </div>
+</section>
+
+<section id="nixos">
+  <h2>World two: NixOS</h2>
+  <p>
+    NixOS turns the same package into a system. The module declares the user, the GPU stack, the
+    compositor, the unit, the config file, and the credential source. One generation holds all of them.
+  </p>
+
+  <h3>The flake</h3>
+  <figure class="code">
+    <figcaption><strong>flake.nix</strong></figcaption>
+    <pre><code>{
+  description = "Arcons Command Center wall";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+
+  outputs = { self, nixpkgs }: {
+    packages.x86_64-linux.arcons-cc =
+      nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/arcons-cc.nix { };
+
+    nixosModules.arcons-cc = import ./nix/nixos-module.nix;
+
+    nixosConfigurations.wall = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        self.nixosModules.arcons-cc
+        ./configuration.nix
+      ];
+    };
+  };
+}</code></pre>
+  </figure>
+
+  <h3>The module</h3>
+  <figure class="code">
+    <figcaption><strong>nix/nixos-module.nix</strong> · package, user, GPU, unit, config, secret</figcaption>
+    <pre><code>{ pkgs, ... }:
+let
+  arcons = pkgs.callPackage ./arcons-cc.nix { };
+in {
+  users.users.wall = {
+    isNormalUser = true;
+    extraGroups = [ "video" "render" "input" ];
+  };
+
+  hardware.graphics.enable = true;
+  hardware.graphics.extraPackages = with pkgs; [
+    mesa vulkan-loader
+  ];
+  fonts.packages = with pkgs; [ dejavu_fonts ];
+  environment.systemPackages = [ arcons pkgs.cage pkgs.vulkan-tools ];
+  boot.kernelParams = [ "consoleblank=0" ];
+
+  environment.etc."arcons-cc/config.toml".text = ''
+    minos_url      = "https://api.example.internal/api/v1"
+    centrifugo_url = "wss://api.example.internal/connection/websocket"
+    stale_after_s  = 300
+  '';
+
+  systemd.services.arcons-cc = {
+    description = "Arcons Command Center";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-user-sessions.service" "network-online.target" ];
+    wants = [ "network-online.target" ];
+    conflicts = [ "getty@tty1.service" ];
+
+    environment = {
+      RUST_LOG = "info";
+      # NixOS keeps ICDs here; the app's auto-pin scans XDG_DATA_DIRS.
+      XDG_DATA_DIRS = "/run/opengl-driver/share:/run/current-system/sw/share";
+    };
+
+    serviceConfig = {
+      Type = "simple";
+      User = "wall";
+      PAMName = "login";
+      TTYPath = "/dev/tty1";
+      TTYReset = "yes";
+      TTYVHangup = "yes";
+      StandardInput = "tty";
+      WorkingDirectory = "/home/wall";
+
+      # The secret is outside the Nix store, read by systemd as root.
+      LoadCredential = "credentials.toml:/run/secrets/arcons-credentials.toml";
+
+      ExecStartPre = [
+        "${arcons}/bin/arcons-cc"
+        "--config" "/etc/arcons-cc/config.toml"
+        "--credentials" "%d/credentials.toml"
+        "--self-check"
+      ];
+
+      ExecStart = [
+        "${pkgs.cage}/bin/cage"
+        "--"
+        "${arcons}/bin/arcons-cc"
+        "--config" "/etc/arcons-cc/config.toml"
+        "--credentials" "%d/credentials.toml"
+        "--fullscreen" "--no-decorations"
+        "--log-file" "/home/wall/.local/state/arcons-cc/wall.log"
+      ];
+
+      Restart = "always";
+      RestartSec = "15";
+      TimeoutStopSec = "10";
+    };
+  };
+}</code></pre>
+  </figure>
+
+  <p>
+    <code>LoadCredential</code> copies the file into the service's credential directory. The app's
+    mode rule accepts owner-read-only, so the systemd copy works. The token never enters the Nix store,
+    a Nix expression, or a world-readable file. Use sops-nix, agenix, or a root-managed file to place
+    <code>/run/secrets/arcons-credentials.toml</code>.
+  </p>
+
+  <p>
+    For an NVIDIA wall, enable <code>hardware.nvidia</code> and its Vulkan support. The
+    <code>mesa</code> package covers Intel and AMD, not the NVIDIA driver. The app's GPU pin can then
+    select the NVIDIA ICD with <code>ARCONS_MAP_VK_DRIVER</code>, or it can leave the choice to the
+    loader with <code>ARCONS_MAP_VK_DRIVER=off</code>.
+  </p>
+
+  <div class="callout warn">
+    <span class="label">Release names change</span>
+    <p>
+      <code>hardware.graphics</code> replaced <code>hardware.opengl</code> in recent NixOS releases.
+      Older systems use <code>hardware.opengl.enable</code> and
+      <code>hardware.opengl.extraPackages</code>. <code>fonts.packages</code> replaced
+      <code>fonts.fonts</code> in the same way. Read the options for your release.
+    </p>
+  </div>
+
+  <h3>Build, switch, roll back</h3>
+  <figure class="code">
+    <figcaption><strong>root</strong> · one generation, and the way back</figcaption>
+    <pre><code>nixos-rebuild switch --flake .#wall
+
+nixos-rebuild list-generations
+nixos-rebuild switch --rollback
+# or boot the previous generation:
+# nixos-rebuild boot --rollback</code></pre>
+  </figure>
+
+  <p>
+    A switch builds the new system, makes a generation, and restarts the units that changed.
+    <code>layout.toml</code> and the credentials live in <code>/home/wall</code> and
+    <code>/run/secrets</code>; they are not part of the generation. A rollback changes the binary, the
+    unit, the user, and the GPU stack together.
+  </p>
+
+  <div class="callout">
+    <span class="label">The Rune bump is a Nix bump</span>
+    <p>
+      <code>nix flake update</code> updates nixpkgs. It does not update the Rune pin. A Rune bump
+      changes <code>Cargo.toml</code>, <code>Cargo.lock</code>, and the <code>outputHashes</code> list.
+      The commit that names the old and new Rune revs must also carry the new hash. The gate's
+      <code>doc_claims</code> test still checks the rev in <code>Cargo.toml</code> and ADR-0001; Nix
+      does not change that rule.
+    </p>
+  </div>
+</section>
+
+<section id="compare">
+  <h2>Which world fits the wall</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>condition</th><th>Nix on Debian</th><th>NixOS</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Debian is a hard requirement</td><td>yes</td><td>no</td></tr>
+        <tr><td>one team owns the whole appliance</td><td>possible</td><td>best fit</td></tr>
+        <tr><td>atomic rollback of binary and unit</td><td>no, split</td><td>yes</td></tr>
+        <tr><td>existing Debian operations and packages</td><td>keep them</td><td>replace them</td></tr>
+        <tr><td>reproducible Rune and MapLibre build</td><td>yes</td><td>yes</td></tr>
+        <tr><td>GPU driver control</td><td>Debian</td><td>NixOS</td></tr>
+        <tr><td>learning cost</td><td>Nix language and flakes</td><td>Nix language, flakes, NixOS modules, generations</td></tr>
+        <tr><td>fit for a fleet of identical walls</td><td>good</td><td>very good</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    A fleet of identical appliances is the case that pays for NixOS. One flake rebuilds every wall,
+    and a bad generation rolls back on the next boot. A single Debian wall with a local operator is
+    the case that does not need that cost. Nix on Debian still gives the build reproducibility.
+  </p>
+</section>
+
+<section id="gotchas">
+  <h2>The parts that will cost time</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>issue</th><th>why</th><th>action</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>seed check uses the build path</td><td><code>env!("CARGO_MANIFEST_DIR")</code> is frozen at build time</td><td>patch <code>seed_path</code> to read <code>ARCONS_SEED_PATH</code>, as above</td></tr>
+        <tr><td>Rune git dependency</td><td>Nix needs one source hash per git revision</td><td><code>outputHashes</code>; update on every Rune bump</td></tr>
+        <tr><td>MapLibre core</td><td>the build script downloads 396 MB unless told where the file is</td><td><code>fetchurl</code> plus <code>MLN_PRECOMPILE</code> paths</td></tr>
+        <tr><td>Vulkan ICD discovery</td><td>NixOS keeps ICDs under <code>/run/opengl-driver</code></td><td>add it to <code>XDG_DATA_DIRS</code> or set an explicit ICD path</td></tr>
+        <tr><td>fonts</td><td>a Nix binary may use a Nix fontconfig</td><td>test text; add Debian fonts or NixOS <code>fonts.packages</code></td></tr>
+        <tr><td>secret in the store</td><td>the Nix store is world-readable</td><td>never put a token in a derivation; use <code>LoadCredential</code></td></tr>
+        <tr><td>store garbage collection</td><td>a store path without a root can be collected</td><td>keep the profile or the NixOS generation</td></tr>
+        <tr><td>two rollback stories</td><td>Nix profile and Debian package changes are separate</td><td>document which change owns which file</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>The build path, with the two fixed-output inputs</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="nix-build" role="img" aria-label="Nix build: source, Rune git pinned by rev, MapLibre core fetchurl, Cargo build, store path, wrapper, systemd."></div>
+    <figcaption>
+      The sandbox has no network. Both large inputs arrive as fixed-output derivations, and Cargo's git
+      graph arrives with the output hashes.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="nix-build-source">flowchart TB
+  SRC["source tree&lt;br/&gt;Cargo.lock, vendor, assets"]
+  RUNE["Rune git rev&lt;br/&gt;outputHashes"]
+  CORE["MapLibre core and headers&lt;br/&gt;fetchurl, sha256"]
+  CARGO["cargo build --release&lt;br/&gt;--features map"]
+  STORE["/nix/store/...-arcons-cc&lt;br/&gt;binary, libs, seed"]
+  WRAP["wrapper&lt;br/&gt;ARCONS_SEED_PATH"]
+  UNIT["systemd ExecStart"]
+
+  SRC --&gt; CARGO
+  RUNE --&gt; CARGO
+  CORE --&gt; CARGO
+  CARGO --&gt; STORE
+  STORE --&gt; WRAP
+  WRAP --&gt; UNIT</pre>
+    </details>
+  </figure>
+</section>
+
+<section id="recommendation">
+  <h2>Recommendation</h2>
+  <ol class="steps">
+    <li>
+      Add the Nix package and the seed-path patch first. Build it on Debian and run the wall from a
+      profile. Keep the Debian unit from the kiosk page.
+    </li>
+    <li>
+      Run the full gate from the source tree, not from the Nix build. The package and the gate prove
+      different things.
+    </li>
+    <li>
+      When the package is stable, add the NixOS module and test one appliance. Compare the rollback
+      path and the GPU path with the Debian wall.
+    </li>
+    <li>
+      Choose NixOS only if you want the system generation. Nix on Debian already gives the pinned
+      build. The system manager is the real decision.
+    </li>
+  </ol>
+
+  <div class="callout ok">
+    <span class="label">The short version</span>
+    <p>
+      Nix on Debian is a build upgrade. NixOS is a system upgrade. The wall is the same binary in both.
+      The seed path is the one code change that Nix needs before either world is clean.
+    </p>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>
+      This page uses ASD-STE100 wording. The sentences are short. The verbs are active. The terms are
+      the project's terms.
+    </p>
+    <p>
+      The diagrams are rendered with <a href="https://github.com/obsidianmd/pele">Pele</a> (MIT), loaded
+      from jsDelivr. If Pele does not load, open “Diagram source” below each diagram.
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>
