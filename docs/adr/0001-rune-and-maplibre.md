@@ -837,3 +837,63 @@ rows and its Rune rev is the only line that moves. `moxcms` remains the one imag
 **What could not be run here.** The vendored `winit`, `wgpu-hal`, `sctk-adwaita` and `accesskit` copies compile on
 macOS and Windows only, in CI's `check` and `map` jobs. `map (windows-latest)` remains red for the parked reason in
 #228, and that red predates this bump.
+
+### Taken: `4918969f` → `1bded156` — 938 commits, the Linux text gamma, and every scene reviewed (#344)
+
+`dev` stood at `1bded156c8a36e2ccf050fa8725aa518482984fa` (`#3764`, 2026-12-05) when #344 was taken: **938 commits**
+past the pin `4918969f04dce020f63b34e024368a86e5e1857d` (2026-11-26). Both `rune` and `rune-kit` move to it, and the
+workspace compiles with nothing in `src/` or `crates/desk/` touched. The range is mostly additive — new `rune-kit`
+controls, input and focus queries, platform APIs, rendering internals — and the one change that could not be left for
+the next bump is the text gamma, because it rewrites the appearance of every label on the wall and of every field on
+the desk.
+
+**The API audit found no break on our surface.** Every API the two binaries call still exists with the same shape:
+`AppSpec`, `Runtime`, `try_run_windows_with_args`, `WindowSpec`, `App`, `El`, `TextEdit`, `Key`, `View`, `Tx`,
+`Color`, `oklch`/`oklcha`, `tok::TextStyle`, `shape::Shape` and `Icon`. The range renames or removes plenty of things
+that are not ours to call: `rune-luau` is replaced by pure-Rust `rune-psychoscript` (not in our feature set or
+lockfile), the internal modules are split again, and `Tx`'s rare requests move into a box (1,728 → 680 bytes). The
+newest commit, `Cx::no_focus_rescue()`, has no counterpart here: the wall's focus is its own pane focus, not Rune's
+focus rescue. The additions we did read and deliberately do not adopt in this bump are named in #344; the one that
+touches an existing decision is `rune-kit`'s new `TimeField`/`DateTimeField`/`DatePicker`, which is why ADR-0009's
+date/time rejection is amended beside this section.
+
+**What moved the pixels: `7e6ffa31` (#2727).** The commit uses Linux Chromium's text gamma for grayscale outline modes
+on Linux (Windows and Apple keep the old curve). A bisect over the range is exact: the parent of `7e6ffa31` renders
+`workspaces-empty` byte-for-byte against its golden, and `7e6ffa31` moves it by 2,177 pixels with a 40-step channel
+maximum. The later text commits add movement to some scenes, and the latest 102 commits (`bb766317` → `1bded156`) add
+none: the per-scene counts are identical with and without them.
+
+**What the review found.** All **54** wall scenes and all **5** desk scenes were rendered twice; every pair is
+identical (`INV-11`), and every wall `scripts/assert.sh` question still passes. None matched its golden: the smallest
+move is `empty` at 2,140 pixels (39-step maximum), and the largest is `newsroom` at 38,025 (56); `panes-chrome` moves
+10,598 (225) and `panes-filter` 17,620 (226); the desk's `time-calendar` moves 28,168 (218) and `batch` 32,665 (58).
+These are not the one-step rounding #296 and #311 bounded. The pictures were read, the lighter Linux text was accepted
+as the wall's text, and the **59 goldens were regenerated from those reviewed captures** — `scripts/capture.sh
+--update-goldens` and `scripts/capture-desk.sh --update-goldens`, by hand. The only bound that moved is
+`panes-filter`'s one-step rounding allowance, 550 → 900: CI's lavapipe measured 598 after the gamma, and the change
+budget stays 200, so a moved row is still red. This is the first bump since #247 whose acceptance criterion is the
+pictures rather than "no scene moves".
+
+**The vendor set grows to nine.** `scripts/vendor-patches.sh` read the rev's list and reported `accesskit_unix`
+missing; it is now the ninth `[patch.crates-io]` line, with its own section in `vendor/README.md`. The copies were
+re-made from `1bded156`:
+
+- **`winit`** — 43 files/2,652 lines → **98 files/7,860** (222 files, 3.2 MB). The key-repeat scoping, the IME
+  input-source and marked-text fixes, the swipe navigation, and the monitor deduplication are the new material.
+- **`wgpu-hal`** — 19 files/2,884 → **21 files/3,784**. The incremental-present path and the command-pool trim are
+  the new material.
+- **`sctk-adwaita`** — 5 files/1,033 → **7 files/1,138**; **`parley_engine`** — ten files/708 → **ten files/778**;
+  **`accesskit_windows`** — six files/1,893 → **six files/2,185**; **`accesskit_macos`** — six files/1,176 →
+  **seven files/1,589**; **`accesskit_atspi_common`** — one file/115 → **one file/446**.
+- **`naga`** — one file/157, byte-identical to the copy at `4918969f`.
+- **`accesskit_unix`** — new: 0.24.1, three files/121 lines. It serves the AT-SPI `TableCell` interface whose answers
+  the `accesskit_atspi_common` copy provides; Linux only, and in the gate's build.
+
+**The lockfile.** The Rune revs move; `Cargo.lock` gains `rune-justify` (MIT) and seven transitive crates —
+`ab_glyph`, `ab_glyph_rasterizer`, `owned_ttf_parser`, `ttf-parser` (the `sctk-adwaita` titlebar font path),
+`jpeg-decoder` (`rune-image`), `accesskit_android` (Android only) and `wgpu-core-deps-emscripten` (web only) — and
+drops `swash` and `yazi`. None is copyleft; all are named in `THIRD-PARTY-NOTICES.md`.
+
+**What could not be run here.** The vendored `winit`, `wgpu-hal`, `sctk-adwaita` and `accesskit` copies compile on
+macOS and Windows only, in CI's `check` and `map` jobs. `map (windows-latest)` remains red for the parked reason in
+#228, and that red predates this bump.

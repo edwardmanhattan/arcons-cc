@@ -9,8 +9,8 @@
 // found in the LICENSE.chromium file.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, Affine, Live, NodeId, Orientation, Point, Rect, Role,
-    Toggled, TreeId,
+    Action, ActionData, ActionRequest, Affine, AriaCurrent, Live, NodeId, Orientation, Point, Rect,
+    Role, Toggled, TreeId,
 };
 use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, Tree, TreeState};
 use atspi_common::{
@@ -33,6 +33,13 @@ use crate::{
 };
 
 pub(crate) struct NodeWrapper<'a>(pub(crate) &'a NodeRef<'a>);
+
+/// Rune (vendor/accesskit_atspi_common.patch): a table cell with its place (ARIA's row and column
+/// index) reaches AT-SPI as a TableCell, its span and table with it, which Orca reads with a merged
+/// cell.
+fn is_table_cell(node: &NodeRef) -> bool {
+    matches!(node.role(), Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader) && node.data().row_index().is_some() && node.data().column_index().is_some()
+}
 
 impl NodeWrapper<'_> {
     pub(crate) fn name(&self) -> Option<String> {
@@ -419,6 +426,20 @@ impl NodeWrapper<'_> {
         self.0.braille_role_description()
     }
 
+    // Rune (vendor/accesskit_atspi_common.patch): expose `aria-current` as the AT-SPI2
+    // `current` object attribute (W3C Core-AAM 1.2) for Orca and other Linux assistive tech.
+    fn aria_current(&self) -> Option<&'static str> {
+        match self.0.aria_current()? {
+            AriaCurrent::False => None,
+            AriaCurrent::True => Some("true"),
+            AriaCurrent::Page => Some("page"),
+            AriaCurrent::Step => Some("step"),
+            AriaCurrent::Location => Some("location"),
+            AriaCurrent::Date => Some("date"),
+            AriaCurrent::Time => Some("time"),
+        }
+    }
+
     fn attributes(&self) -> HashMap<&'static str, String> {
         let mut attributes = HashMap::new();
         if let Some(placeholder) = self.placeholder() {
@@ -439,6 +460,16 @@ impl NodeWrapper<'_> {
         if let Some(role_description) = self.braille_role_description() {
             attributes.insert("brailleroledescription", role_description.to_string());
         }
+        if let Some(current) = self.aria_current() {
+            attributes.insert("current", current.to_string());
+        }
+        // Rune (vendor/accesskit_atspi_common.patch): a heading's level, 1 to 9 (Chromium caps
+        // aria-level there), as Chromium and Firefox give it to AT-SPI ("level"), which Orca
+        // reads ("heading level 2") and its heading-by-level keys go by. Rune sets AccessKit's
+        // level one less (`a11y/node.rs`), and ARIA's default is 2.
+        if self.0.role() == Role::Heading {
+            attributes.insert("level", self.0.level().map_or(2, |l| l + 1).clamp(1, 9).to_string());
+        }
 
         attributes
     }
@@ -447,8 +478,16 @@ impl NodeWrapper<'_> {
         self.0.is_root()
     }
 
+    fn custom_actions(&self) -> &[accesskit::CustomAction] {
+        if self.0.supports_action(Action::CustomAction, &filter) {
+            self.0.data().custom_actions()
+        } else {
+            &[]
+        }
+    }
+
     fn supports_action(&self) -> bool {
-        self.0.is_clickable(&filter)
+        self.0.is_clickable(&filter) || !self.custom_actions().is_empty()
     }
 
     fn supports_component(&self) -> bool {
@@ -515,6 +554,9 @@ impl NodeWrapper<'_> {
         if self.supports_value() {
             interfaces.insert(Interface::Value);
         }
+        if is_table_cell(self.0) {
+            interfaces.insert(Interface::TableCell);
+        }
         interfaces
     }
 
@@ -528,18 +570,23 @@ impl NodeWrapper<'_> {
     }
 
     fn n_actions(&self) -> i32 {
-        if self.0.is_clickable(&filter) { 1 } else { 0 }
+        let base = if self.0.is_clickable(&filter) { 1 } else { 0 };
+        base + self.custom_actions().len() as i32
     }
 
     fn get_action_name(&self, index: i32) -> String {
-        if index != 0 {
+        if index < 0 {
             return String::new();
         }
-        String::from(if self.0.is_clickable(&filter) {
-            "click"
-        } else {
-            ""
-        })
+        let clickable = self.0.is_clickable(&filter);
+        if clickable && index == 0 {
+            return String::from("click");
+        }
+        let custom_idx = (index - if clickable { 1 } else { 0 }) as usize;
+        self.custom_actions()
+            .get(custom_idx)
+            .map(|a| a.description.clone())
+            .unwrap_or_default()
     }
 
     fn raw_bounds_and_transform(&self) -> (Option<Rect>, Affine) {
@@ -893,6 +940,38 @@ impl PlatformNode {
         })
     }
 
+    /// Rune (vendor/accesskit_atspi_common.patch): a table cell's row and column (0-based).
+    pub fn table_cell_position(&self) -> Result<(i32, i32)> {
+        self.resolve(|node| {
+            let d = node.data();
+            let n = |v: Option<usize>| i32::try_from(v.unwrap_or(0)).unwrap_or(i32::MAX);
+            Ok((n(d.row_index()), n(d.column_index())))
+        })
+    }
+
+    /// Rune (vendor/accesskit_atspi_common.patch): the rows and columns a table cell covers.
+    pub fn table_cell_span(&self) -> Result<(i32, i32)> {
+        self.resolve(|node| {
+            let d = node.data();
+            let n = |v: Option<usize>| i32::try_from(v.unwrap_or(1).max(1)).unwrap_or(i32::MAX);
+            Ok((n(d.row_span()), n(d.column_span())))
+        })
+    }
+
+    /// Rune (vendor/accesskit_atspi_common.patch): the table a cell is in.
+    pub fn table_cell_table(&self) -> Result<Option<FullNodeId>> {
+        self.resolve(|node| {
+            let mut up = node.filtered_parent(&filter);
+            while let Some(p) = up {
+                if matches!(p.role(), Role::Table | Role::Grid | Role::TreeGrid) {
+                    return Ok(Some(p.id()));
+                }
+                up = p.filtered_parent(&filter);
+            }
+            Ok(None)
+        })
+    }
+
     pub fn adapter_id(&self) -> usize {
         self.adapter_id
     }
@@ -1123,15 +1202,42 @@ impl PlatformNode {
     }
 
     pub fn do_action(&self, index: i32) -> Result<bool> {
-        if index != 0 {
+        if index < 0 {
             return Ok(false);
         }
-        self.do_action_internal(self.id, |_, _, target_node, target_tree| ActionRequest {
-            action: Action::Click,
-            target_tree,
-            target_node,
-            data: None,
-        })?;
+        let context = self.upgrade_context()?;
+        let tree = context.read_tree();
+        let Some(node) = tree.state().node_by_id(self.id) else {
+            return Err(Error::Defunct);
+        };
+        let clickable = node.is_clickable(&filter);
+        let request = if clickable && index == 0 {
+            let (target_node, target_tree) =
+                tree.state().locate_node(self.id).ok_or(Error::Defunct)?;
+            ActionRequest {
+                action: Action::Click,
+                target_tree,
+                target_node,
+                data: None,
+            }
+        } else if node.supports_action(Action::CustomAction, &filter) {
+            let custom_idx = (index - if clickable { 1 } else { 0 }) as usize;
+            let Some(ca) = node.data().custom_actions().get(custom_idx) else {
+                return Ok(false);
+            };
+            let (target_node, target_tree) =
+                tree.state().locate_node(self.id).ok_or(Error::Defunct)?;
+            ActionRequest {
+                action: Action::CustomAction,
+                target_tree,
+                target_node,
+                data: Some(ActionData::CustomAction(ca.id)),
+            }
+        } else {
+            return Ok(false);
+        };
+        drop(tree);
+        context.do_action(request);
         Ok(true)
     }
 
@@ -2157,5 +2263,125 @@ mod tests {
         assert_eq!(attrs("treegrid").get("setsize"), None, "treegrid container must not report its own children count");
         assert_eq!(attrs("row").get("setsize").map(String::as_str), Some("5"), "levelled treegrid row reads its own size");
         assert_eq!(attrs("group").get("setsize"), None, "group container must not report its own children count");
+    }
+
+    #[test]
+    fn a_heading_reports_its_level_and_aria_default_and_other_roles_none() {
+        let mut root = Node::new(Role::Window);
+        root.set_children(vec![NodeId(1), NodeId(2), NodeId(3), NodeId(4)]);
+        let mut h1 = Node::new(Role::Heading);
+        h1.set_author_id("h1");
+        h1.set_level(0);
+        let mut h6 = Node::new(Role::Heading);
+        h6.set_author_id("h6");
+        h6.set_level(5);
+        let mut plain = Node::new(Role::Heading);
+        plain.set_author_id("plain");
+        let mut item = Node::new(Role::TreeItem);
+        item.set_author_id("item");
+        item.set_level(1);
+        let update = TreeUpdate {
+            nodes: vec![(NodeId(0), root), (NodeId(1), h1), (NodeId(2), h6), (NodeId(3), plain), (NodeId(4), item)],
+            tree: Some(TreeInfo::new(NodeId(0))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(0),
+        };
+        let t = Tree::new(update, false);
+        let attrs = |key: &str| {
+            let node = t.state().root().children().find(|c| c.author_id() == Some(key)).unwrap();
+            NodeWrapper(&node).attributes()
+        };
+        assert_eq!(attrs("h1").get("level").map(String::as_str), Some("1"));
+        assert_eq!(attrs("h6").get("level").map(String::as_str), Some("6"));
+        assert_eq!(attrs("plain").get("level").map(String::as_str), Some("2"), "ARIA's default heading level");
+        assert_eq!(attrs("item").get("level"), None, "only headings report a level");
+    }
+
+    #[test]
+    fn aria_current_maps_to_atspi_current_attribute_and_omits_false() {
+        let cases = [
+            ("none", None, None),
+            ("false", Some(AriaCurrent::False), None),
+            ("page", Some(AriaCurrent::Page), Some("page")),
+            ("step", Some(AriaCurrent::Step), Some("step")),
+            ("location", Some(AriaCurrent::Location), Some("location")),
+            ("date", Some(AriaCurrent::Date), Some("date")),
+            ("time", Some(AriaCurrent::Time), Some("time")),
+            ("true", Some(AriaCurrent::True), Some("true")),
+        ];
+        let mut root = Node::new(Role::Window);
+        root.set_children((1..=cases.len()).map(|i| NodeId(i as u64)).collect::<Vec<_>>());
+        let mut nodes = vec![(NodeId(0), root)];
+        for (idx, (key, cur, _)) in cases.iter().enumerate() {
+            let mut n = Node::new(Role::Link);
+            n.set_author_id(*key);
+            if let Some(cur) = *cur {
+                n.set_aria_current(cur);
+            }
+            nodes.push((NodeId((idx + 1) as u64), n));
+        }
+        let update = TreeUpdate {
+            nodes,
+            tree: Some(TreeInfo::new(NodeId(0))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(0),
+        };
+        let t = Tree::new(update, false);
+        for (key, _, expected) in cases {
+            let node = t.state().root().children().find(|c| c.author_id() == Some(key)).unwrap();
+            let attrs = NodeWrapper(&node).attributes();
+            assert_eq!(attrs.get("current").map(String::as_str), expected, "current attribute mismatch for {key}");
+        }
+    }
+
+    #[test]
+    fn custom_actions_exposed_on_atspi_action_interface() {
+        let mut root = Node::new(Role::Window);
+        root.set_children(vec![NodeId(1), NodeId(2)]);
+
+        let mut row = Node::new(Role::Article);
+        row.set_author_id("row");
+        row.add_action(Action::CustomAction);
+        row.set_custom_actions(vec![
+            accesskit::CustomAction { id: 10, description: "Open".into() },
+            accesskit::CustomAction { id: 20, description: "More".into() },
+        ]);
+
+        let mut btn = Node::new(Role::Button);
+        btn.set_author_id("btn");
+        btn.add_action(Action::Click);
+        btn.add_action(Action::CustomAction);
+        btn.set_custom_actions(vec![
+            accesskit::CustomAction { id: 30, description: "Pin".into() },
+        ]);
+
+        let update = TreeUpdate {
+            nodes: vec![(NodeId(0), root), (NodeId(1), row), (NodeId(2), btn)],
+            tree: Some(TreeInfo::new(NodeId(0))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(0),
+        };
+        let t = Tree::new(update, false);
+        fn find<'a>(node: NodeRef<'a>, key: &str) -> Option<NodeRef<'a>> {
+            if node.author_id() == Some(key) {
+                return Some(node);
+            }
+            node.children().find_map(|c| find(c, key))
+        }
+        let row_node = find(t.state().root(), "row").unwrap();
+        let row_wrap = NodeWrapper(&row_node);
+        assert!(row_wrap.supports_action());
+        assert_eq!(row_wrap.n_actions(), 2);
+        assert_eq!(row_wrap.get_action_name(0), "Open");
+        assert_eq!(row_wrap.get_action_name(1), "More");
+        assert_eq!(row_wrap.get_action_name(2), "");
+
+        let btn_node = find(t.state().root(), "btn").unwrap();
+        let btn_wrap = NodeWrapper(&btn_node);
+        assert!(btn_wrap.supports_action());
+        assert_eq!(btn_wrap.n_actions(), 2);
+        assert_eq!(btn_wrap.get_action_name(0), "click");
+        assert_eq!(btn_wrap.get_action_name(1), "Pin");
+        assert_eq!(btn_wrap.get_action_name(-1), "");
     }
 }

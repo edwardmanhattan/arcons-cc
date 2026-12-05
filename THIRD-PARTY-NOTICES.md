@@ -13,13 +13,16 @@ lockfile unnamed.
 
 | component | licence | what it is |
 | --- | --- | --- |
-| **Rune** (`rune`, `rune-kit`, and the crates it is built from: `rune-core`, `rune-text`, `rune-edit`, `rune-gpu`, `rune-image`, `rune-media`, `rune-spell`) | MIT, © 2026 Anomaly | The UI framework. <https://github.com/anomalyco/rune>, pinned to rev `4918969f04dce020f63b34e024368a86e5e1857d`. Vendored before release; the full licence text then lives at `vendor/rune/LICENSE`. The seven crate names arrived with the `#247` rev bump: Rune's sources are split into them, all still MIT and all still part of Rune. The `#280` bump renamed the fork of `tiny-skia-path` below; the rest of the split is unchanged. |
+| **Rune** (`rune`, `rune-kit`, and the crates it is built from: `rune-core`, `rune-text`, `rune-edit`, `rune-gpu`, `rune-image`, `rune-media`, `rune-spell`, `rune-justify`) | MIT, © 2026 Anomaly | The UI framework. <https://github.com/anomalyco/rune>, pinned to rev `1bded156c8a36e2ccf050fa8725aa518482984fa`. Vendored before release; the full licence text then lives at `vendor/rune/LICENSE`. The seven crate names arrived with the `#247` rev bump: Rune's sources are split into them, all still MIT and all still part of Rune. `rune-justify`, Rune's total-fit justification, joined at the `#344` bump. The `#280` bump renamed the fork of `tiny-skia-path` below; the rest of the split is unchanged. |
 | **rune-tiny-skia-path** 0.11.4 | BSD-3-Clause, © 2011 Google Inc. and © 2020 Yevhenii Reizner | Rune's fork of `tiny-skia-path`, renamed from `tiny-skia-path` by the `#280` rev bump. It ships inside Rune's tree (not in `vendor/`), and its licence text is `rune-tiny-skia-path/LICENSE` there. |
 | **winit** 0.30.13 (vendored) | Apache-2.0 OR MIT | Window, input and the event loop. Not the wall's dependency: it is Rune's, copied so Rune's macOS input-method path compiles — `vendor/README.md`. Licence text at `vendor/winit/LICENSE`. |
 | **wgpu-hal** 30.0.1 (vendored) | Apache-2.0 OR MIT | The GPU backend under `wgpu`. Not the wall's dependency either: Rune's DX12 partial presents live in its patched copy, and Rune does not compile on Windows without it — `vendor/README.md`. |
 | **sctk-adwaita** 0.10.1 (vendored) | MIT | Wayland's adwaita client-side window frame. Rune's copy rounds a decorated window's bottom corners under it, and Rune does not compile on Linux without the additions — `vendor/README.md`. |
 | **parley_engine** 0.12.0 (vendored) | Apache-2.0 OR MIT | The shaping engine under `parley`, which shapes the wall's text. Rune's copy carries `line-dictionaries` (which exists in no published version) and two shaping fixes; the pin is only resolvable because the wall patches it — `vendor/README.md`. |
+| **naga** 30.0.1 (vendored) | MIT OR Apache-2.0 | The shader compiler under `wgpu`. Rune's copy fixes constant-folded `Statement::Emit` ranges; the gate's Linux build compiles it — `vendor/README.md`. |
 | **accesskit_windows** 0.35.2 (vendored) | MIT OR Apache-2.0 | Windows' UI Automation adapter. Rune's copy reports headings and landmarks; Windows only — `vendor/README.md`. |
+| **accesskit_atspi_common** 0.21.1 (vendored) | MIT OR Apache-2.0 | Linux AT-SPI's shared adapter. Rune's copy reports a levelled item's own set size, `aria-current`, custom actions and a table cell's place and span; Linux only — `vendor/README.md`. |
+| **accesskit_unix** 0.24.1 (vendored) | MIT OR Apache-2.0 | Linux AT-SPI's adapter. Rune's copy serves a table cell's `TableCell` interface; Linux only — `vendor/README.md`. |
 | **accesskit_macos** 0.27.2 (vendored) | MIT OR Apache-2.0 | macOS' NSAccessibility adapter. Rune's copy reports headings VoiceOver can find; macOS only — `vendor/README.md`. |
 | **MapLibre Native** (`maplibre_native` 0.9.3, vendored) | BSD-2-Clause | The map engine, vendored for two checkout-cache fixes — see `vendor/README.md`. <https://github.com/maplibre/maplibre-native>. Behind the `map` feature, which the gate does not enable. |
 | **Inter**, **IBM Plex Mono** | SIL Open Font License 1.1 | Typefaces bundled with Rune. |
@@ -76,6 +79,13 @@ brings CameraX/ML Kit on Android and AVFoundation/Vision on iOS — all in the a
 | `libc` 0.2 | MIT OR Apache-2.0 | One `signal(2)` call, so `SIGTERM` from systemd quits through the runtime and drops the GL context in order. |
 | `png` 0.18 | MIT OR Apache-2.0 | `--probe-map` writes one frame to a PNG, headless, for CI. |
 | `moxcms` 0.8.1 | BSD-3-Clause OR Apache-2.0 | Colour management under `rune-image` from the `1f1d68c4` rev: an embedded RGB ICC profile is converted to sRGB. The wall's own code never calls it. |
+
+Seven transitive crates arrived with the `#344` Rune bump; none is direct or copyleft. `ab_glyph` 0.2.32,
+`ab_glyph_rasterizer` 0.1.10 and `owned_ttf_parser` 0.25.1 (Apache-2.0), plus `ttf-parser` 0.25.1 (MIT OR
+Apache-2.0), are the Wayland titlebar font path in vendored `sctk-adwaita`; `jpeg-decoder` 0.3.2 (MIT OR
+Apache-2.0) is `rune-image`'s JPEG still decoder; `accesskit_android` 0.9.1 (MIT OR Apache-2.0) is AccessKit's
+Android adapter, Android-only; `wgpu-core-deps-emscripten` 30.0.2 (MIT OR Apache-2.0) is `wgpu`'s web dependency
+bucket. The same bump **removed** `swash` 0.2.10 and `yazi` 0.2.2; neither was named here.
 
 ## Crates with a licence that asks to be named
 

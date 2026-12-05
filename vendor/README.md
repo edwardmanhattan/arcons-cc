@@ -7,7 +7,8 @@ Nothing in this directory is re-exported as our API: the code is upstream's, the
 
 **The Rune copies are the rev's list, not ours.** `scripts/vendor-patches.sh` reads `[patch.crates-io]` from the
 manifest at the pinned rev and copies every crate it names — two when `#185` started this, six at `d0eaf332`, six at
-`2899b3d3`, **eight at `4918969f`** (`naga` and `accesskit_atspi_common` joined). A crate
+`2899b3d3`, eight at `4918969f` (`naga` and `accesskit_atspi_common` joined), **nine at `1bded156`** (`accesskit_unix`
+joined). A crate
 listed there that this file does not have a `[patch.crates-io]` line for is a run that fails with the lines to add; a
 crate we carry that the rev has stopped patching is a run that fails with the three things to delete. The alternative,
 a `CRATES` array in the script, is what let the `#185` bump carry two of that rev's four patches without anything going
@@ -80,10 +81,10 @@ before the wall can draw there.
 
 ## `winit` — Rune's copy, because a dependency's patch cannot reach us (#185)
 
-Copied from Rune's own `vendor/winit` at the rev `Cargo.toml` pins (`4918969f`): winit 0.30.13 as published, plus
-Rune's `vendor/winit.patch` — 43 files, 2,652 lines (sixteen files, 617 lines at `d0eaf332`). It is applied through
-`[patch.crates-io]` in **our** root `Cargo.toml`, and re-made by `scripts/vendor-patches.sh`, which takes the copy and
-the patch from the pinned rev.
+Copied from Rune's own `vendor/winit` at the rev `Cargo.toml` pins (`1bded156`): winit 0.30.13 as published, plus
+Rune's `vendor/winit.patch` — 98 files, 7,860 lines (sixteen files, 617 lines at `d0eaf332`; 43 files, 2,652 lines at
+`4918969f`). It is applied through `[patch.crates-io]` in **our** root `Cargo.toml`, and re-made by
+`scripts/vendor-patches.sh`, which takes the copy and the patch from the pinned rev.
 
 **Why.** From `#791` on, `rune`'s macOS path calls `winit::platform::macos::{set_ime_text, take_ime_clauses,
 take_ime_replacement}` — Rune's additions to winit's `NSTextInputClient`, so a composition's clauses and a
@@ -96,7 +97,7 @@ copy also carries `WindowExtWayland::content_corner_radius`, which the Wayland f
 the change is readable here rather than only in their history. Pinned to rune's rev, not to winit's: when the section
 below says "drop it", it goes with the pin it came from.
 
-**What it costs.** 3.1 MB, 219 files, and a copy re-made on **every** winit bump. The patch is applied when the copy is
+**What it costs.** 3.2 MB, 222 files, and a copy re-made on **every** winit bump. The patch is applied when the copy is
 made, so a patch that no longer applies fails at `scripts/vendor-patches.sh` rather than rotting into a build nobody can
 reproduce — which is the whole reason the script exists instead of a copied directory.
 
@@ -108,8 +109,8 @@ together.
 ## `wgpu-hal` — Rune's copy, for the same reason as `winit` (#185)
 
 Copied from Rune's `vendor/wgpu-hal` at the rev `Cargo.toml` pins: wgpu-hal 30.0.1 as published, plus Rune's
-`vendor/wgpu-hal.patch` — 19 files, 2,884 lines (eight files, 440 lines at `d0eaf332`). Applied through our own
-`[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`.
+`vendor/wgpu-hal.patch` — 21 files, 3,784 lines (eight files, 440 lines at `d0eaf332`; 19 files, 2,884 at `4918969f`).
+Applied through our own `[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`.
 
 **Why.** Rune's DX12 backend calls `Surface::set_present_rects` — `Present1`'s dirty rectangles on a sequential
 flip-model swap chain, which is how `render::damaged` reaches the screen on Windows — and the method is Rune's
@@ -127,7 +128,7 @@ of as a hang (`#1207`), and loads the Windows system DLLs it needs through `LOAD
 **What we changed.** Nothing — the copy and the patch are Rune's, and the patch file is committed so the change is
 readable here.
 
-**What it costs.** 2.4 MB, 86 files, re-made on every `wgpu` bump. Linux and macOS never execute the added code, so the
+**What it costs.** 2.5 MB, 86 files, re-made on every `wgpu` bump. Linux and macOS never execute the added code, so the
 gate's pictures are unaffected (`scripts/verify.sh` proves that per bump, since the copy is what they build against).
 
 **Drop it when** upstream `wgpu-hal` gains those entry points, or Rune stops patching it. Delete `vendor/wgpu-hal`,
@@ -161,8 +162,8 @@ valid shaders.
 ## `sctk-adwaita` — Rune's copy, for the Wayland frame's rounded corners (#247)
 
 Copied from Rune's `vendor/sctk-adwaita` at the rev `Cargo.toml` pins: sctk-adwaita 0.10.1 as published, plus Rune's
-`vendor/sctk-adwaita.patch` — 5 files, 1,033 lines. Applied through our own `[patch.crates-io]`, re-made by
-`scripts/vendor-patches.sh`.
+`vendor/sctk-adwaita.patch` — 7 files, 1,138 lines (5 files, 1,033 at `4918969f`). Applied through our own
+`[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`.
 
 **Why.** From `#1188` on, Rune draws a decorated Wayland window's content rounding its bottom two corners under the
 adwaita client-side frame: the frame's one-point border follows the same arcs, and its shadow reaches over the window's
@@ -175,7 +176,7 @@ does not compile on Linux.
 change is readable here. This one is a *patch of a dependency of a patch*: `vendor/winit` is ours, and it resolves
 `sctk-adwaita` through this entry rather than from crates.io.
 
-**What it costs.** 232 KB, 26 files, re-made on every `sctk-adwaita` or `winit` bump. It is in the gate's Linux build
+**What it costs.** 240 KB, 26 files, re-made on every `sctk-adwaita` or `winit` bump. It is in the gate's Linux build
 (`cargo tree -i sctk-adwaita` → `winit` → `rune`), so a patch that stops applying is a red gate, not a red job on a
 platform nobody runs. The pictures do not move: headless captures draw no window frame; what changes on screen is the two
 bottom corners of a real window under a compositor that defers decorations to the client.
@@ -187,8 +188,8 @@ script will not let the line outlive the rev's list.
 ## `parley_engine` — Rune's copy, and the crate that made this rev resolvable at all (#247)
 
 Copied from Rune's `vendor/parley_engine` at the rev `Cargo.toml` pins: parley_engine 0.12.0 as published, plus Rune's
-`vendor/parley_engine.patch` — ten files, 708 lines. Applied through our own `[patch.crates-io]`, re-made by
-`scripts/vendor-patches.sh`.
+`vendor/parley_engine.patch` — ten files, 778 lines (708 at `4918969f`). Applied through our own `[patch.crates-io]`,
+re-made by `scripts/vendor-patches.sh`.
 
 **Why.** Two reasons, and the first is why the pin could move at all. `#861` added
 `parley_engine`'s `line-dictionaries` feature to Rune's `rune-text` (Windows: Thai, Lao, Khmer and Burmese line breaks
@@ -214,8 +215,8 @@ stops asking for the feature. Then delete `vendor/parley_engine`, `vendor/parley
 ## `accesskit_windows` — Rune's copy, because UI Automation is Windows' own (#247)
 
 Copied from Rune's `vendor/accesskit_windows` at the rev `Cargo.toml` pins: accesskit_windows 0.35.2 as published, plus
-Rune's `vendor/accesskit_windows.patch` — six files, 1,893 lines. Applied through our own `[patch.crates-io]`, re-made by
-`scripts/vendor-patches.sh`.
+Rune's `vendor/accesskit_windows.patch` — six files, 2,185 lines (1,893 at `4918969f`). Applied through our own
+`[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`.
 
 **Why.** Rune's Windows accessibility adapter reports headings and landmarks with `HeadingLevel`, `LandmarkType` and
 `LocalizedLandmarkType` — what Narrator's and NVDA's heading and landmark navigation read — and answers a field past its
@@ -225,8 +226,8 @@ the gate's Linux build: `check (windows-latest)` compiles it, which is the only 
 
 **What we changed.** Nothing — the copy and the patch are Rune's, byte for byte.
 
-**What it costs.** 340 KB, 19 files, the largest patch of the six by line count (1,785 lines across six files), re-made
-on every AccessKit bump. It was already in the pinned rev's `[patch.crates-io]` at `4af66a06` and this repository did
+**What it costs.** 356 KB, 19 files, the largest patch of the AccessKit copies by line count (2,185 lines across six
+files), re-made on every AccessKit bump. It was already in the pinned rev's `[patch.crates-io]` at `4af66a06` and this repository did
 not carry it then: nothing on Linux or macOS noticed, because the crate is not in either graph. That is the whole reason
 `scripts/vendor-patches.sh` now derives its list from the rev instead of naming two crates (#247).
 
@@ -236,8 +237,8 @@ not carry it then: nothing on Linux or macOS noticed, because the crate is not i
 ## `accesskit_atspi_common` — Rune's copy, for a levelled item's own set size (`#296`)
 
 Copied from Rune's `vendor/accesskit_atspi_common` at the rev `Cargo.toml` pins: accesskit_atspi_common 0.21.1 as
-published, plus Rune's `vendor/accesskit_atspi_common.patch` — one file, 115 lines. Applied through our own
-`[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`. New in the `1f1d68c4` rev's patch list.
+published, plus Rune's `vendor/accesskit_atspi_common.patch` — one file, 446 lines (115 at `4918969f`). Applied through
+our own `[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`. New in the `1f1d68c4` rev's patch list.
 
 **Why.** AT-SPI exposes `setsize`/`posinset` for a list row or a tree item. A levelled item in a flat tree carries
 its own level's set size, but the published crate asks the container first: a container then reports its number of
@@ -248,17 +249,37 @@ through `accesskit_unix` → `accesskit_atspi_common`, which means the gate comp
 
 **What we changed.** Nothing — the copy and the patch are Rune's, byte for byte, with its own test.
 
-**What it costs.** 240 KB, 19 files, re-made on every AccessKit bump. It cannot move the pictures: it changes what a
+**What it costs.** 248 KB, 19 files, re-made on every AccessKit bump. It cannot move the pictures: it changes what a
 Linux screen reader hears, not what the window draws.
 
 **Drop it when** upstream reports a levelled item's own set size and Rune stops patching it. Delete
 `vendor/accesskit_atspi_common`, `vendor/accesskit_atspi_common.patch` and the `[patch.crates-io]` line together.
 
+## `accesskit_unix` — Rune's copy, for a table cell's AT-SPI interface (#344)
+
+Copied from Rune's `vendor/accesskit_unix` at the rev `Cargo.toml` pins: accesskit_unix 0.24.1 as published, plus
+Rune's `vendor/accesskit_unix.patch` — three files, 121 lines. Applied through our own `[patch.crates-io]`, re-made by
+`scripts/vendor-patches.sh`. New in the `1bded156` rev's patch list.
+
+**Why.** AT-SPI exposes a table cell's place, span and table through the `TableCell` interface; the published adapter
+registers none, so Orca cannot read a merged cell's span. Rune's patch adds the interface, and it is the other half of
+the `accesskit_atspi_common` copy above: the common copy answers the cell's row/column/span, and this one serves those
+answers on the bus. It is **Linux only** and is in the gate's build through `accesskit_unix` → `rune`, which means the
+gate compiles it on every run.
+
+**What we changed.** Nothing — the copy and the patch are Rune's, byte for byte.
+
+**What it costs.** 224 KB, 29 files, re-made on every AccessKit bump. It cannot move the pictures: it changes what a
+Linux screen reader hears, not what the window draws.
+
+**Drop it when** upstream `accesskit_unix` serves `TableCell` itself and Rune stops patching it. Delete
+`vendor/accesskit_unix`, `vendor/accesskit_unix.patch` and the `[patch.crates-io]` line together.
+
 ## `accesskit_macos` — Rune's copy, for headings VoiceOver can find (#247)
 
 Copied from Rune's `vendor/accesskit_macos` at the rev `Cargo.toml` pins: accesskit_macos 0.27.2 as published, plus
-Rune's `vendor/accesskit_macos.patch` — six files, 1,176 lines. Applied through our own `[patch.crates-io]`, re-made by
-`scripts/vendor-patches.sh`.
+Rune's `vendor/accesskit_macos.patch` — seven files, 1,589 lines (six files, 1,176 at `4918969f`). Applied through our
+own `[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`.
 
 **Why.** From `#975` on, Rune reports headings to NSAccessibility as AppKit's `AXHeading` with their level as the value
 (the published role, `Heading`, is none VoiceOver knows), so VoiceOver's rotor and VO-Command-H find them; its
@@ -269,7 +290,7 @@ it.
 
 **What we changed.** Nothing — the copy and the patch are Rune's, byte for byte.
 
-**What it costs.** 216 KB, 16 files, re-made on every AccessKit bump. Unlike its Windows twin this crate is new in the
+**What it costs.** 228 KB, 16 files, re-made on every AccessKit bump. Unlike its Windows twin this crate is new in the
 pinned rev's patch list since `4af66a06` (it arrived with `#975`), so this bump is where the wall starts carrying it.
 
 **Drop it when** upstream `accesskit_macos` reports headings as `AXHeading` and is re-entrant off the main thread, or
