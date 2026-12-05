@@ -788,6 +788,14 @@ impl<T: 'static> EventLoop<T> {
                 return Err(EventLoopError::Os(os_error!(OsError::XNotSupported(err.clone()))))
             },
         };
+        // X11 keyboards need libxkbcommon-x11 beside libxkbcommon, which distributions package
+        // apart: an error naming it, not a panic in xkbcommon-dl.
+        if xkbcommon_dl::x11::xkbcommon_x11_option().is_none() {
+            return Err(EventLoopError::Os(os_error!(OsError::Misc(
+                "libxkbcommon-x11.so.0 could not be loaded; X11 needs it (Debian and Ubuntu: the \
+                 libxkbcommon-x11-0 package)"
+            ))));
+        }
 
         Ok(EventLoop::X(x11::EventLoop::new(xconn)))
     }
@@ -879,6 +887,17 @@ impl ActiveEventLoop {
             ActiveEventLoop::X(_) => {
                 let _ = wake;
             },
+        }
+    }
+
+    /// Rune: drops Wayland `WindowState` entries for already-dropped windows; no-op on X11.
+    #[inline]
+    pub fn reap_closed_wayland_windows(&self) {
+        match *self {
+            #[cfg(wayland_platform)]
+            ActiveEventLoop::Wayland(ref evlp) => evlp.reap_closed_wayland_windows(),
+            #[cfg(x11_platform)]
+            ActiveEventLoop::X(_) => {},
         }
     }
 

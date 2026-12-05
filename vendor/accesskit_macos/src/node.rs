@@ -11,7 +11,8 @@
 #![allow(non_upper_case_globals)]
 
 use accesskit::{
-    Action, ActionData, ActionRequest, Orientation, Role, TextAlign, TextSelection, Toggled,
+    Action, ActionData, ActionRequest, AriaCurrent, Orientation, Role, TextAlign, TextSelection,
+    Toggled,
 };
 use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, Tree};
 use objc2::{
@@ -27,7 +28,7 @@ use objc2_foundation::{
     NSMutableDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSString,
     NSURL, ns_string,
 };
-use std::rc::{Rc, Weak};
+use std::{cell::RefCell, rc::{Rc, Weak}};
 
 use crate::{
     context::Context,
@@ -35,6 +36,24 @@ use crate::{
     long_text::{Text, Unit, bounding_boxes, byte_at_point, drawn_state, long_text},
     util::*,
 };
+
+/// Rune (vendor/accesskit_macos.patch): a table cell's place and span as AppKit's
+/// NSAccessibilityCell has them (`AXRowIndexRange`, `AXColumnIndexRange`), from ARIA's row and
+/// column index and span: VoiceOver reads a merged cell's rows and columns. A cell without a row
+/// index of its own takes its row's, as ARIA's `aria-rowindex` on a row applies to its cells.
+fn cell_range(node: &NodeRef, row: bool) -> Option<NSRange> {
+    if !matches!(node.role(), Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader) {
+        return None;
+    }
+    let d = node.data();
+    let (index, span) = if row {
+        let index = d.row_index().or_else(|| node.filtered_parent(&filter).filter(|p| p.role() == Role::Row).and_then(|p| p.data().row_index()));
+        (index, d.row_span())
+    } else {
+        (d.column_index(), d.column_span())
+    };
+    index.map(|i| NSRange::new(i, span.unwrap_or(1).max(1)))
+}
 
 /// Rune: bytes `a..b` of a long field's value ([`long_text`]) as AppKit's range.
 fn long_ns_range(text: Text, a: usize, b: usize, key: u64) -> NSRange {
@@ -57,6 +76,19 @@ fn long_char(text: Text, index: usize, key: u64) -> NSRange {
 }
 
 const SCROLL_TO_VISIBLE_ACTION: &str = "AXScrollToVisible";
+
+// Rune (vendor/accesskit_macos.patch): WebKit/Chromium `AXARIACurrent` token for VoiceOver.
+fn aria_current_str(node: &NodeRef) -> Option<&'static str> {
+    match node.aria_current()? {
+        AriaCurrent::False => None,
+        AriaCurrent::True => Some("true"),
+        AriaCurrent::Page => Some("page"),
+        AriaCurrent::Step => Some("step"),
+        AriaCurrent::Location => Some("location"),
+        AriaCurrent::Date => Some("date"),
+        AriaCurrent::Time => Some("time"),
+    }
+}
 
 fn ns_role(node: &NodeRef) -> &'static NSAccessibilityRole {
     let role = node.role();
@@ -178,7 +210,10 @@ fn ns_role(node: &NodeRef) -> &'static NSAccessibilityRole {
             Role::Ruby => NSAccessibilityGroupRole,
             Role::RubyAnnotation => NSAccessibilityUnknownRole,
             Role::ScrollBar => NSAccessibilityScrollBarRole,
-            Role::ScrollView => NSAccessibilityUnknownRole,
+            // Rune (vendor/accesskit_macos.patch): AppKit's scroll area role (`AXScrollArea`),
+            // as WebKit and Chromium expose scrolling containers so VoiceOver announces
+            // "scroll area" instead of "unknown".
+            Role::ScrollView => NSAccessibilityScrollAreaRole,
             Role::Search => NSAccessibilityGroupRole,
             Role::Section => NSAccessibilityGroupRole,
             Role::SectionFooter => NSAccessibilityGroupRole,
@@ -422,9 +457,75 @@ fn downcast_ref<T: ClassType>(obj: &NSObject) -> Option<&T> {
         .then(|| unsafe { &*(obj as *const NSObject).cast::<T>() })
 }
 
+// Rune (vendor/accesskit_macos.patch): target object for `NSAccessibilityCustomAction`
+// (which holds its target weakly, so `PlatformNodeIvars::custom_action_targets` retains it).
+struct CustomActionTargetIvars {
+    context: Weak<Context>,
+    node_id: FullNodeId,
+    action_id: i32,
+}
+
+declare_class!(
+    struct CustomActionTarget;
+
+    unsafe impl ClassType for CustomActionTarget {
+        type Super = NSObject;
+        type Mutability = InteriorMutable;
+        const NAME: &'static str = "AccessKitCustomActionTarget";
+    }
+
+    impl DeclaredClass for CustomActionTarget {
+        type Ivars = CustomActionTargetIvars;
+    }
+
+    unsafe impl CustomActionTarget {
+        #[method(performCustomAction)]
+        fn perform_custom_action(&self) -> bool {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let ivars = self.ivars();
+                let Some(context) = ivars.context.upgrade() else {
+                    return false;
+                };
+                let tree = context.tree.borrow();
+                let state = tree.state();
+                let Some(node) = state.node_by_id(ivars.node_id) else {
+                    return false;
+                };
+                if !node.supports_action(Action::CustomAction, &filter) {
+                    return false;
+                }
+                let Some((target_node, target_tree)) = state.locate_node(node.id()) else {
+                    return false;
+                };
+                drop(tree);
+                context.do_action(ActionRequest {
+                    action: Action::CustomAction,
+                    target_tree,
+                    target_node,
+                    data: Some(ActionData::CustomAction(ivars.action_id)),
+                });
+                true
+            }))
+            .unwrap_or(false)
+        }
+    }
+);
+
+impl CustomActionTarget {
+    fn new(context: Weak<Context>, node_id: FullNodeId, action_id: i32) -> Id<Self> {
+        let this = Self::alloc().set_ivars(CustomActionTargetIvars {
+            context,
+            node_id,
+            action_id,
+        });
+        unsafe { msg_send_id![super(this), init] }
+    }
+}
+
 pub(crate) struct PlatformNodeIvars {
     context: Weak<Context>,
     node_id: FullNodeId,
+    custom_action_targets: RefCell<Vec<Id<NSObject>>>,
 }
 
 declare_class!(
@@ -1202,11 +1303,24 @@ declare_class!(
                     return Some(NSString::from_str(node.braille_role_description().unwrap()))
                 } else if attr == ns_string!("AXDOMIdentifier") && node.has_html_id() {
                     return Some(NSString::from_str(node.html_id().unwrap()))
+                } else if attr == ns_string!("AXARIACurrent") {
+                    return aria_current_str(node).map(NSString::from_str);
                 }
 
                 None
             })
             .flatten()
+        }
+
+        // Rune (vendor/accesskit_macos.patch): a table cell's rows and columns (`cell_range`).
+        #[method(accessibilityRowIndexRange)]
+        fn row_index_range(&self) -> NSRange {
+            self.resolve(|node| cell_range(node, true)).flatten().unwrap_or(NSRange::new(0, 0))
+        }
+
+        #[method(accessibilityColumnIndexRange)]
+        fn column_index_range(&self) -> NSRange {
+            self.resolve(|node| cell_range(node, false)).flatten().unwrap_or(NSRange::new(0, 0))
         }
 
         #[method_id(accessibilityRows)]
@@ -1310,6 +1424,49 @@ declare_class!(
         // of the legacy methods below only needs to cover actions not already
         // handled by the newer methods.
 
+        // Rune (vendor/accesskit_macos.patch): expose AccessKit custom actions to VoiceOver's
+        // Actions rotor as `NSAccessibilityCustomAction` entries.
+        #[method_id(accessibilityCustomActions)]
+        fn custom_actions(&self) -> Option<Id<NSArray<NSAccessibilityCustomAction>>> {
+            self.resolve(|node| {
+                let custom_actions = node.data().custom_actions();
+                if !node.supports_action(Action::CustomAction, &filter)
+                    || custom_actions.is_empty()
+                {
+                    if let Ok(mut targets) = self.ivars().custom_action_targets.try_borrow_mut() {
+                        targets.clear();
+                    }
+                    return None;
+                }
+                let mut targets = Vec::with_capacity(custom_actions.len());
+                let mut actions = Vec::with_capacity(custom_actions.len());
+                for ca in custom_actions {
+                    let target = CustomActionTarget::new(
+                        self.ivars().context.clone(),
+                        self.ivars().node_id,
+                        ca.id,
+                    );
+                    let target_obj = Id::into_super(target);
+                    let name = NSString::from_str(&ca.description);
+                    let action = unsafe {
+                        NSAccessibilityCustomAction::initWithName_target_selector(
+                            NSAccessibilityCustomAction::alloc(),
+                            &name,
+                            &target_obj,
+                            sel!(performCustomAction),
+                        )
+                    };
+                    targets.push(target_obj);
+                    actions.push(action);
+                }
+                if let Ok(mut stored) = self.ivars().custom_action_targets.try_borrow_mut() {
+                    *stored = targets;
+                }
+                Some(NSArray::from_vec(actions))
+            })
+            .flatten()
+        }
+
         #[method_id(accessibilityActionNames)]
         fn action_names(&self) -> Id<NSArray<NSString>> {
             let mut result = vec![];
@@ -1399,9 +1556,20 @@ declare_class!(
                     return node.has_braille_label()
                         || node.has_braille_role_description()
                         || node.has_html_id()
+                        || aria_current_str(node).is_some()
                 }
                 if selector == sel!(accessibilityURL) {
                     return node.supports_url();
+                }
+                if selector == sel!(accessibilityCustomActions) {
+                    return node.supports_action(Action::CustomAction, &filter)
+                        && !node.data().custom_actions().is_empty();
+                }
+                if selector == sel!(accessibilityRowIndexRange) {
+                    return cell_range(node, true).is_some();
+                }
+                if selector == sel!(accessibilityColumnIndexRange) {
+                    return cell_range(node, false).is_some();
                 }
                 selector == sel!(accessibilityParent)
                     || selector == sel!(accessibilityChildren)
@@ -1438,7 +1606,11 @@ declare_class!(
 
 impl PlatformNode {
     pub(crate) fn new(context: Weak<Context>, node_id: FullNodeId) -> Id<Self> {
-        let this = Self::alloc().set_ivars(PlatformNodeIvars { context, node_id });
+        let this = Self::alloc().set_ivars(PlatformNodeIvars {
+            context,
+            node_id,
+            custom_action_targets: RefCell::new(Vec::new()),
+        });
 
         unsafe { msg_send_id![super(this), init] }
     }

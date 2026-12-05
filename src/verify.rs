@@ -5649,11 +5649,12 @@ pub const DEFAULT_BOUNDS: Bounds = Bounds::new(2, 200, 600);
 pub fn golden_bounds(scene: &str) -> Bounds {
     match scene {
         // **Hundreds of one-step pixels** (#110, #112, #127): labels, the filter panel's rows, and a
-        // zoomed tree. Measured 229–416 on lavapipe; the change budget is the ordinary 200, because
-        // these are rounding, not moved glyphs. The rounding allowance is the measurement plus about
-        // half, so a driver that moves a panel still fails.
+        // zoomed tree. Measured 229–416 on lavapipe; at #344 the Linux text gamma moved
+        // `panes-filter`'s measurement to 598. The change budget is the ordinary 200, because these
+        // are rounding, not moved glyphs. Each rounding allowance is the measurement plus about half,
+        // so a driver that moves a panel still fails.
         "objects" => Bounds::new(2, 200, 450),
-        "panes-filter" => Bounds::new(2, 200, 550),
+        "panes-filter" => Bounds::new(2, 200, 900),
         "pane-tree-zoom" => Bounds::new(2, 200, 600),
         // The tree canvas draws 12 pt text at a transform. Until Rune `205b8d4` its run cells were
         // rasterized at the GPU's scale and lavapipe differed by 6/255; #599 rasterizes them at the

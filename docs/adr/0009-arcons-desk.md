@@ -227,7 +227,11 @@ becomes its value and stops being local-only.
   has said which they meant.
 - **A hardcoded `+07:00`.** Indonesia has no DST today, which makes the hardcode correct until the first deployment
   elsewhere and then wrong for an hour a year.
-- **A date/time widget taken from a crate.** None exists for Rune, and a DOM one needs a browser.
+- **A date/time widget taken from a crate.** A DOM one needs a browser, and `rune-kit`'s `TimeField`, `DateTimeField`
+  and `DatePicker` (added after this ADR) carry **local** time only: they do not answer which instant a wall clock in
+  a named zone means across a DST gap or overlap, which is the desk's field's reason to exist. A follow-up could use
+  their segments as the editor while `crates/desk/src/field/zoned.rs` keeps the interpretation; a drop-in replacement
+  cannot.
 
 ## The test that would make this wrong
 

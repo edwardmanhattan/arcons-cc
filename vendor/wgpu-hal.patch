@@ -599,10 +599,20 @@ index 63fb313..04dd48c 100644
  
              if fence_value >= value {
 diff --git a/src/dx12/instance.rs b/src/dx12/instance.rs
-index fdb63bc..5f64a80 100644
+index fdb63bc..62e0a77 100644
 --- a/src/dx12/instance.rs
 +++ b/src/dx12/instance.rs
-@@ -187,3 +187,37 @@ impl crate::Instance for super::Instance {
+@@ -44,7 +44,8 @@ impl crate::Instance for super::Instance {
+ 
+             match hr {
+                 Err(err) => log::warn!("Unable to check for tearing support: {err}"),
+-                Ok(()) => supports_allow_tearing = true,
++                // Rune: respect the actual BOOL returned by CheckFeatureSupport instead of assuming true.
++                Ok(()) => supports_allow_tearing = allow_tearing.as_bool(),
+             }
+         }
+ 
+@@ -187,3 +188,37 @@ impl crate::Instance for super::Instance {
              .collect()
      }
  }
@@ -641,7 +651,7 @@ index fdb63bc..5f64a80 100644
 +    }
 +}
 diff --git a/src/dx12/mod.rs b/src/dx12/mod.rs
-index 285d635..398264c 100644
+index 285d635..3e3f872 100644
 --- a/src/dx12/mod.rs
 +++ b/src/dx12/mod.rs
 @@ -92,7 +92,7 @@ mod suballocation;
@@ -694,8 +704,12 @@ index 285d635..398264c 100644
      }
  
      /// Will error with crate::DeviceError::Unexpected if DXGI 1.3 is not available.
-@@ -615,6 +631,8 @@ struct SwapChain {
+@@ -613,8 +629,12 @@ struct SwapChain {
+     waitable: Option<Foundation::HANDLE>,
+     acquired_count: usize,
      present_mode: wgt::PresentMode,
++    /// Rune: whether this swap chain was created with `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`.
++    allow_tearing: bool,
      format: wgt::TextureFormat,
      size: wgt::Extent3d,
 +    /// Rune: what the next present changed (Surface::set_present_rects); empty is all of it.
@@ -703,7 +717,7 @@ index 285d635..398264c 100644
  }
  
  enum SurfaceTarget {
-@@ -651,6 +669,15 @@ impl Surface {
+@@ -651,6 +671,15 @@ impl Surface {
          Some(self.swap_chain.read().as_ref()?.raw.clone())
      }
  
@@ -719,7 +733,7 @@ index 285d635..398264c 100644
      /// Returns the waitable handle associated with this swap chain, if any.
      /// Handle is only valid while the swap chain is alive.
      pub unsafe fn waitable_handle(&self) -> Option<Foundation::HANDLE> {
-@@ -741,6 +768,279 @@ struct Idler {
+@@ -741,6 +770,279 @@ struct Idler {
      fence: Direct3D12::ID3D12Fence,
  }
  
@@ -999,7 +1013,7 @@ index 285d635..398264c 100644
  #[derive(Debug, Clone)]
  struct CommandSignatures {
      draw: Direct3D12::ID3D12CommandSignature,
-@@ -749,13 +1049,33 @@ struct CommandSignatures {
+@@ -749,13 +1051,33 @@ struct CommandSignatures {
      dispatch: Direct3D12::ID3D12CommandSignature,
  }
  
@@ -1034,7 +1048,7 @@ index 285d635..398264c 100644
  }
  
  unsafe impl Send for DeviceShared {}
-@@ -810,6 +1130,7 @@ pub struct Queue {
+@@ -810,6 +1132,7 @@ pub struct Queue {
      idle_fence_value: AtomicU64,
      pending_waits: Mutex<Vec<(Direct3D12::ID3D12Fence, u64)>>,
      pending_signals: Mutex<Vec<(Direct3D12::ID3D12Fence, u64)>>,
@@ -1042,7 +1056,7 @@ index 285d635..398264c 100644
  }
  
  impl Queue {
-@@ -992,7 +1313,11 @@ pub struct CommandEncoder {
+@@ -992,7 +1315,11 @@ pub struct CommandEncoder {
  
      null_rtv_handle: descriptor::Handle,
      list: Option<Direct3D12::ID3D12GraphicsCommandList>,
@@ -1055,7 +1069,7 @@ index 285d635..398264c 100644
      pass: PassState,
      temp: Temp,
  
-@@ -1018,6 +1343,8 @@ impl fmt::Debug for CommandEncoder {
+@@ -1018,6 +1345,8 @@ impl fmt::Debug for CommandEncoder {
  #[derive(Debug)]
  pub struct CommandBuffer {
      raw: Direct3D12::ID3D12GraphicsCommandList,
@@ -1064,7 +1078,7 @@ index 285d635..398264c 100644
  }
  
  impl crate::DynCommandBuffer for CommandBuffer {}
-@@ -1209,6 +1536,8 @@ unsafe impl Sync for QuerySet {}
+@@ -1209,6 +1538,8 @@ unsafe impl Sync for QuerySet {}
  #[derive(Debug)]
  pub struct Fence {
      raw: Direct3D12::ID3D12Fence,
@@ -1073,7 +1087,71 @@ index 285d635..398264c 100644
  }
  
  impl crate::DynFence for Fence {}
-@@ -1535,7 +1864,9 @@ impl crate::Surface for Surface {
+@@ -1466,6 +1797,24 @@ fn map_surface_color_space(
+     }
+ }
+ 
++/// Rune: computes DXGI swap-chain creation / resize flags for `present_mode`.
++///
++/// Only enables `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` when `PresentMode::Immediate` is requested
++/// (matching Dawn/Chromium): setting `ALLOW_TEARING` unconditionally on vsynced (`Fifo`/`Mailbox`)
++/// swap chains advertises tearing/VRR capability to DXGI/DWM/display drivers even though `Present`
++/// never passes `DXGI_PRESENT_ALLOW_TEARING`. Switching between `Immediate` and a vsynced mode
++/// recreates the swap chain rather than calling `ResizeBuffers`.
++pub fn swapchain_flags(
++    supports_allow_tearing: bool,
++    present_mode: wgt::PresentMode,
++) -> Dxgi::DXGI_SWAP_CHAIN_FLAG {
++    let mut flags = Dxgi::DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
++    if supports_allow_tearing && present_mode == wgt::PresentMode::Immediate {
++        flags |= Dxgi::DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
++    }
++    flags
++}
++
+ impl crate::Surface for Surface {
+     type A = Api;
+ 
+@@ -1474,16 +1823,9 @@ impl crate::Surface for Surface {
+         device: &Device,
+         config: &crate::SurfaceConfiguration,
+     ) -> Result<(), crate::SurfaceError> {
+-        let mut flags = Dxgi::DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+-        // We always set ALLOW_TEARING on the swapchain no matter
+-        // what kind of swapchain we want because ResizeBuffers
+-        // cannot change the swapchain's ALLOW_TEARING flag.
+-        //
+-        // This does not change the behavior of the swapchain, just
+-        // allow present calls to use tearing.
+-        if self.supports_allow_tearing {
+-            flags |= Dxgi::DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+-        }
++        let allow_tearing =
++            self.supports_allow_tearing && config.present_mode == wgt::PresentMode::Immediate;
++        let flags = swapchain_flags(self.supports_allow_tearing, config.present_mode);
+ 
+         // While `configure`s contract ensures that no work on the GPU's main queues
+         // are in flight, we still need to wait for the present queue to be idle.
+@@ -1500,7 +1842,17 @@ impl crate::Surface for Surface {
+         // For high latency extra buffers seems excessive, so go with a minimum of 3 and beyond that add 1.
+         let swap_chain_buffer = (config.maximum_frame_latency + 1).min(16);
+ 
+-        let swap_chain = match self.swap_chain.write().take() {
++        let existing = self.swap_chain.write().take().and_then(|sc| {
++            if sc.allow_tearing == allow_tearing {
++                Some(sc)
++            } else {
++                // ResizeBuffers cannot toggle DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING: release the old
++                // swap chain and create a fresh one below.
++                drop(unsafe { sc.release_resources() });
++                None
++            }
++        });
++        let swap_chain = match existing {
+             //Note: this path doesn't properly re-initialize all of the things
+             Some(sc) => {
+                 let raw = unsafe { sc.release_resources() };
+@@ -1535,7 +1887,9 @@ impl crate::Surface for Surface {
                      BufferUsage: Dxgi::DXGI_USAGE_RENDER_TARGET_OUTPUT,
                      BufferCount: swap_chain_buffer,
                      Scaling: Dxgi::DXGI_SCALING_STRETCH,
@@ -1084,15 +1162,18 @@ index 285d635..398264c 100644
                      Flags: flags.0 as u32,
                  };
                  let swap_chain1 = match self.target {
-@@ -1702,6 +2033,7 @@ impl crate::Surface for Surface {
+@@ -1700,8 +2054,10 @@ impl crate::Surface for Surface {
+             waitable,
+             acquired_count: 0,
              present_mode: config.present_mode,
++            allow_tearing,
              format: config.format,
              size: config.extent,
 +            dirty: Vec::new(),
          });
  
          Ok(())
-@@ -1768,6 +2100,14 @@ impl crate::Surface for Surface {
+@@ -1768,6 +2124,14 @@ impl crate::Surface for Surface {
      }
  }
  
@@ -1107,7 +1188,7 @@ index 285d635..398264c 100644
  impl crate::Queue for Queue {
      type A = Api;
  
-@@ -1777,6 +2117,18 @@ impl crate::Queue for Queue {
+@@ -1777,6 +2141,18 @@ impl crate::Queue for Queue {
          _surface_textures: &[&Texture],
          (signal_fence, signal_value): (&Fence, crate::FenceValue),
      ) -> Result<(), crate::DeviceError> {
@@ -1126,7 +1207,7 @@ index 285d635..398264c 100644
          let mut temp_lists = self.temp_lists.lock();
          temp_lists.clear();
          for cmd_buf in command_buffers {
-@@ -1790,25 +2142,48 @@ impl crate::Queue for Queue {
+@@ -1790,25 +2166,48 @@ impl crate::Queue for Queue {
          {
              let mut waits = self.pending_waits.lock();
              for (fence, value) in waits.drain(..) {
@@ -1180,7 +1261,7 @@ index 285d635..398264c 100644
              }
          }
  
-@@ -1838,9 +2213,22 @@ impl crate::Queue for Queue {
+@@ -1838,9 +2237,22 @@ impl crate::Queue for Queue {
          };
  
          profiling::scope!("IDXGISwapchain3::Present");
@@ -1206,7 +1287,7 @@ index 285d635..398264c 100644
  
          Ok(())
      }
-@@ -1851,18 +2239,51 @@ impl crate::Queue for Queue {
+@@ -1851,18 +2263,51 @@ impl crate::Queue for Queue {
      }
  
      unsafe fn wait_for_idle(&self) -> Result<(), crate::DeviceError> {
@@ -2369,6 +2450,478 @@ index e227590..21c4fec 100644
 +        assert_eq!(f.sync.0.lock().completed, 1);
 +    }
 +}
+diff --git a/src/vulkan/adapter.rs b/src/vulkan/adapter.rs
+index 196daf4..93a776d 100644
+--- a/src/vulkan/adapter.rs
++++ b/src/vulkan/adapter.rs
+@@ -1331,6 +1331,11 @@ impl PhysicalDeviceProperties {
+             extensions.push(khr::swapchain_mutable_format::NAME);
+         }
+ 
++        // Optional `VK_KHR_incremental_present` (Rune: partial present damage hints via `VkPresentRegionsKHR`)
++        if self.supports_extension(khr::incremental_present::NAME) {
++            extensions.push(khr::incremental_present::NAME);
++        }
++
+         // Optional `VK_EXT_robustness2`
+         if self.supports_extension(ext::robustness2::NAME) {
+             extensions.push(ext::robustness2::NAME);
+@@ -1356,6 +1361,13 @@ impl PhysicalDeviceProperties {
+             extensions.push(ext::image_drm_format_modifier::NAME);
+         }
+ 
++        // Optional `VK_EXT_queue_family_foreign` (requires Vulkan 1.1 or `VK_KHR_external_memory`)
++        if self.device_api_version >= vk::API_VERSION_1_1
++            && self.supports_extension(ext::queue_family_foreign::NAME)
++        {
++            extensions.push(ext::queue_family_foreign::NAME);
++        }
++
+         // Optional `VK_EXT_memory_budget`
+         if self.supports_extension(ext::memory_budget::NAME) {
+             extensions.push(ext::memory_budget::NAME);
+@@ -2623,6 +2635,17 @@ impl super::Adapter {
+         } else {
+             None
+         };
++        let maintenance1_fn = match select_maintenance1_fn(
++            enabled_extensions,
++            self.instance.instance_api_version,
++            self.phd_capabilities.device_api_version,
++        ) {
++            Maintenance1FnSource::Extension => Some(super::ExtensionFn::Extension(
++                khr::maintenance1::Device::new(&self.instance.raw, &raw_device),
++            )),
++            Maintenance1FnSource::Promoted => Some(super::ExtensionFn::Promoted),
++            Maintenance1FnSource::None => None,
++        };
+         let ray_tracing_fns = if enabled_extensions.contains(&khr::acceleration_structure::NAME)
+             && enabled_extensions.contains(&khr::buffer_device_address::NAME)
+         {
+@@ -2915,6 +2938,7 @@ impl super::Adapter {
+                 debug_utils: debug_utils_fn,
+                 draw_indirect_count: indirect_count_fn,
+                 timeline_semaphore: timeline_semaphore_fn,
++                maintenance1: maintenance1_fn,
+                 ray_tracing: ray_tracing_fns,
+                 ray_tracing_pipelines: ray_tracing_pipeline_fns,
+                 mesh_shading: mesh_shading_fns,
+@@ -3549,3 +3573,74 @@ fn query_cooperative_matrix_properties(
+     );
+     result
+ }
++
++#[derive(Debug, PartialEq, Eq)]
++enum Maintenance1FnSource {
++    Extension,
++    Promoted,
++    None,
++}
++
++/// Rune: picks where `vkTrimCommandPool` comes from.
++///
++/// Uses `VK_KHR_maintenance1` when that extension is enabled, core Vulkan 1.1 when both
++/// the instance and device are at least Vulkan 1.1, and skips trimming otherwise.
++fn select_maintenance1_fn(
++    enabled_extensions: &[&CStr],
++    instance_api_version: u32,
++    device_api_version: u32,
++) -> Maintenance1FnSource {
++    if enabled_extensions.contains(&khr::maintenance1::NAME) {
++        Maintenance1FnSource::Extension
++    } else if instance_api_version >= vk::API_VERSION_1_1
++        && device_api_version >= vk::API_VERSION_1_1
++    {
++        Maintenance1FnSource::Promoted
++    } else {
++        Maintenance1FnSource::None
++    }
++}
++
++#[cfg(test)]
++mod maintenance1_tests {
++    use super::*;
++
++    #[test]
++    fn selects_trim_command_pool_source() {
++        let with_ext = [khr::maintenance1::NAME];
++        let without_ext: [&CStr; 0] = [];
++
++        assert_eq!(
++            select_maintenance1_fn(&with_ext, vk::API_VERSION_1_0, vk::API_VERSION_1_0),
++            Maintenance1FnSource::Extension
++        );
++        assert_eq!(
++            select_maintenance1_fn(&with_ext, vk::API_VERSION_1_0, vk::API_VERSION_1_1),
++            Maintenance1FnSource::Extension
++        );
++        assert_eq!(
++            select_maintenance1_fn(&with_ext, vk::API_VERSION_1_1, vk::API_VERSION_1_1),
++            Maintenance1FnSource::Extension
++        );
++        assert_eq!(
++            select_maintenance1_fn(&without_ext, vk::API_VERSION_1_1, vk::API_VERSION_1_1),
++            Maintenance1FnSource::Promoted
++        );
++        assert_eq!(
++            select_maintenance1_fn(&without_ext, vk::API_VERSION_1_3, vk::API_VERSION_1_2),
++            Maintenance1FnSource::Promoted
++        );
++        assert_eq!(
++            select_maintenance1_fn(&without_ext, vk::API_VERSION_1_0, vk::API_VERSION_1_1),
++            Maintenance1FnSource::None
++        );
++        assert_eq!(
++            select_maintenance1_fn(&without_ext, vk::API_VERSION_1_1, vk::API_VERSION_1_0),
++            Maintenance1FnSource::None
++        );
++        assert_eq!(
++            select_maintenance1_fn(&without_ext, vk::API_VERSION_1_0, vk::API_VERSION_1_0),
++            Maintenance1FnSource::None
++        );
++    }
++}
+diff --git a/src/vulkan/command.rs b/src/vulkan/command.rs
+index 3ea853e..b3a6217 100644
+--- a/src/vulkan/command.rs
++++ b/src/vulkan/command.rs
+@@ -4,7 +4,6 @@ use ash::vk;
+ use core::{mem, ops::Range};
+ use hashbrown::hash_map::Entry;
+ 
+-const ALLOCATION_GRANULARITY: u32 = 16;
+ const DST_IMAGE_LAYOUT: vk::ImageLayout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+ 
+ impl super::Texture {
+@@ -114,25 +113,87 @@ impl super::CommandEncoder {
+             }
+         })
+     }
++
++    /// Resets the encoder's command pool and reclaims unused/discarded buffers.
++    ///
++    /// Separated from `crate::CommandEncoder::reset_all` so unit tests can exercise the
++    /// fallback path when `vkCreateCommandPool` fails.
++    unsafe fn reset_all_with<I, F>(&mut self, cmd_bufs: I, create_pool: F)
++    where
++        I: Iterator<Item = super::CommandBuffer>,
++        F: FnOnce(
++            &ash::Device,
++            &vk::CommandPoolCreateInfo<'_>,
++        ) -> ash::prelude::VkResult<vk::CommandPool>,
++    {
++        self.temp.clear();
++        // Delete framebuffers from the framebuffer cache
++        for (_, framebuffer) in self.framebuffers.drain() {
++            unsafe { self.device.raw.destroy_framebuffer(framebuffer, None) };
++        }
++        // Rune: when the last submission used fewer command buffers than the pool holds
++        // (unused buffers still in `self.free` or discarded buffers in `self.discarded`),
++        // destroy and recreate the pool so drivers whose `vkTrimCommandPool` keeps peak host
++        // memory (such as NVIDIA) return it. None of the pool's buffers are pending here,
++        // which `reset_all` already requires. If creating the new pool fails, fall back to
++        // freeing unused buffers, resetting, and trimming the existing pool (gfx-rs/wgpu#10880).
++        self.free.append(&mut self.discarded);
++        if !self.free.is_empty() {
++            let vk_info = vk::CommandPoolCreateInfo::default()
++                .queue_family_index(self.device.family_index)
++                .flags(vk::CommandPoolCreateFlags::TRANSIENT);
++            if let Ok(new_pool) = create_pool(&self.device.raw, &vk_info) {
++                for _ in cmd_bufs {}
++                self.free.clear();
++                unsafe { self.device.raw.destroy_command_pool(self.raw, None) };
++                self.raw = new_pool;
++                return;
++            }
++            unsafe { self.device.raw.free_command_buffers(self.raw, &self.free) };
++            self.free.clear();
++        }
++        self.free
++            .extend(cmd_bufs.into_iter().map(|cmd_buf| cmd_buf.raw));
++        let _ = unsafe {
++            self.device
++                .raw
++                .reset_command_pool(self.raw, vk::CommandPoolResetFlags::default())
++        };
++        match self.device.extension_fns.maintenance1 {
++            Some(super::ExtensionFn::Extension(ref ext)) => unsafe {
++                ext.trim_command_pool(self.raw, vk::CommandPoolTrimFlagsKHR::empty());
++            },
++            Some(super::ExtensionFn::Promoted) => unsafe {
++                self.device
++                    .raw
++                    .trim_command_pool(self.raw, vk::CommandPoolTrimFlags::empty());
++            },
++            None => {}
++        }
++    }
+ }
+ 
+ impl crate::CommandEncoder for super::CommandEncoder {
+     type A = super::Api;
+ 
+     unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
+-        if self.free.is_empty() {
+-            let vk_info = vk::CommandBufferAllocateInfo::default()
+-                .command_pool(self.raw)
+-                .command_buffer_count(ALLOCATION_GRANULARITY);
+-            let cmd_buf_vec = unsafe {
+-                self.device
+-                    .raw
+-                    .allocate_command_buffers(&vk_info)
+-                    .map_err(super::map_host_device_oom_err)?
+-            };
+-            self.free.extend(cmd_buf_vec);
+-        }
+-        let raw = self.free.pop().unwrap();
++        // Rune: allocate one command buffer at a time so pooled encoders do not hold
++        // over-allocated buffers between submissions (gfx-rs/wgpu#10880).
++        let raw = match self.free.pop() {
++            Some(raw) => raw,
++            None => {
++                let vk_info = vk::CommandBufferAllocateInfo::default()
++                    .command_pool(self.raw)
++                    .command_buffer_count(1);
++                let mut cmd_buf_vec = unsafe {
++                    self.device
++                        .raw
++                        .allocate_command_buffers(&vk_info)
++                        .map_err(super::map_host_device_oom_err)?
++                };
++                cmd_buf_vec.pop().unwrap()
++            }
++        };
+ 
+         // Set the name unconditionally, since there might be a
+         // previous name assigned to this.
+@@ -177,19 +238,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
+     where
+         I: Iterator<Item = super::CommandBuffer>,
+     {
+-        self.temp.clear();
+-        self.free
+-            .extend(cmd_bufs.into_iter().map(|cmd_buf| cmd_buf.raw));
+-        self.free.append(&mut self.discarded);
+-        // Delete framebuffers from the framebuffer cache
+-        for (_, framebuffer) in self.framebuffers.drain() {
+-            unsafe { self.device.raw.destroy_framebuffer(framebuffer, None) };
++        unsafe {
++            self.reset_all_with(cmd_bufs, |raw, vk_info| {
++                raw.create_command_pool(vk_info, None)
++            });
+         }
+-        let _ = unsafe {
+-            self.device
+-                .raw
+-                .reset_command_pool(self.raw, vk::CommandPoolResetFlags::default())
+-        };
+     }
+ 
+     unsafe fn transition_buffers<'a, T>(&mut self, barriers: T)
+@@ -1493,3 +1546,203 @@ fn check_dst_image_layout() {
+         DST_IMAGE_LAYOUT
+     );
+ }
++
++#[cfg(test)]
++mod pool_trim_tests {
++    use alloc::vec::Vec;
++
++    use crate::{Adapter as _, CommandEncoder as _, Device as _, Instance as _};
++
++    static VULKAN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++    fn open_test_encoder() -> Option<(
++        super::super::Instance,
++        crate::OpenDevice<super::super::Api>,
++        super::super::CommandEncoder,
++    )> {
++        let instance = match unsafe {
++            super::super::Instance::init(&crate::InstanceDescriptor {
++                name: "vulkan-pool-trim-test",
++                flags: wgt::InstanceFlags::empty(),
++                memory_budget_thresholds: Default::default(),
++                backend_options: Default::default(),
++                telemetry: None,
++                display: None,
++            })
++        } {
++            Ok(instance) => instance,
++            Err(err) => {
++                std::eprintln!("skipping Vulkan pool trim test: no Vulkan instance ({err})");
++                return None;
++            }
++        };
++        let mut adapters = unsafe { instance.enumerate_adapters(None) };
++        if adapters.is_empty() {
++            std::eprintln!("skipping Vulkan pool trim test: no Vulkan adapters");
++            return None;
++        }
++        let idx = adapters
++            .iter()
++            .position(|a| a.info.device_type == wgt::DeviceType::Cpu)
++            .unwrap_or(0);
++        let exposed = adapters.swap_remove(idx);
++        std::eprintln!(
++            "testing Vulkan pool trim on: {} ({:?}, {})",
++            exposed.info.name,
++            exposed.info.device_type,
++            exposed.info.driver_info
++        );
++        let open = unsafe {
++            exposed.adapter.open(
++                wgt::Features::empty(),
++                &wgt::Limits::downlevel_defaults(),
++                &wgt::MemoryHints::default(),
++            )
++        }
++        .expect("open Vulkan device");
++        let encoder = unsafe {
++            open.device
++                .create_command_encoder(&crate::CommandEncoderDescriptor {
++                    label: None,
++                    queue: &open.queue,
++                })
++        }
++        .expect("create Vulkan command encoder");
++        Some((instance, open, encoder))
++    }
++
++    fn run_submission(encoder: &mut super::super::CommandEncoder, passes: usize) -> usize {
++        let mut buffers = Vec::with_capacity(passes);
++        for _ in 0..passes {
++            // SAFETY: encoder is closed before each begin_encoding and open before end_encoding.
++            unsafe {
++                encoder.begin_encoding(None).unwrap();
++                buffers.push(encoder.end_encoding().unwrap());
++            }
++        }
++        // SAFETY: encoder is closed and all buffers were produced by this encoder and never submitted.
++        unsafe { encoder.reset_all(buffers.into_iter()) };
++        encoder.free.len()
++    }
++
++    #[test]
++    fn pooled_encoder_reclaims_unused_command_buffers() {
++        let _guard = VULKAN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        let Some((_instance, _open, mut encoder)) = open_test_encoder() else {
++            return;
++        };
++
++        if encoder
++            .device
++            .enabled_extensions
++            .contains(&ash::khr::maintenance1::NAME)
++        {
++            assert!(matches!(
++                encoder.device.extension_fns.maintenance1,
++                Some(super::super::ExtensionFn::Extension(_))
++            ));
++        } else if encoder.device.instance.instance_api_version >= super::vk::API_VERSION_1_1 {
++            assert!(matches!(
++                encoder.device.extension_fns.maintenance1,
++                Some(super::super::ExtensionFn::Promoted)
++            ));
++        } else {
++            assert!(encoder.device.extension_fns.maintenance1.is_none());
++        }
++
++        let pool_initial = encoder.raw;
++        let busy = run_submission(&mut encoder, 51);
++        assert_eq!(busy, 51, "should allocate one command buffer at a time");
++        assert_eq!(
++            encoder.raw, pool_initial,
++            "growing submission should reuse the existing command pool"
++        );
++
++        let first_shrink = run_submission(&mut encoder, 1);
++        let pool_after_shrink = encoder.raw;
++        assert_ne!(
++            pool_after_shrink, pool_initial,
++            "shrinking submission should recreate the command pool"
++        );
++        assert_eq!(
++            first_shrink, 0,
++            "recreated command pool should start without cached command buffers"
++        );
++
++        let mut after = first_shrink;
++        for _ in 0..999 {
++            after = run_submission(&mut encoder, 1);
++            assert_eq!(
++                encoder.raw, pool_after_shrink,
++                "steady-state submissions should reuse the recreated command pool"
++            );
++        }
++        std::eprintln!(
++            "free command buffers: {busy} after 51-pass submission, {after} after 1000 one-pass submissions"
++        );
++        assert_eq!(
++            after, 1,
++            "unused command buffers from busy submission should be freed (kept {after} of {busy})"
++        );
++
++        // Discarded encodings should also trigger pool recreation instead of accumulating.
++        let pool_before_discard = encoder.raw;
++        unsafe {
++            encoder.begin_encoding(None).unwrap();
++            encoder.discard_encoding();
++            encoder.reset_all(core::iter::empty());
++        }
++        assert_ne!(
++            encoder.raw, pool_before_discard,
++            "discarded command buffers should recreate the command pool"
++        );
++        assert_eq!(
++            encoder.free.len(),
++            0,
++            "discarded and unused command buffers should be freed on empty reset_all"
++        );
++
++        // Encoding continues to work cleanly after recreating to zero.
++        let reused = run_submission(&mut encoder, 2);
++        assert_eq!(reused, 2);
++    }
++
++    #[test]
++    fn pool_recreate_failure_falls_back_to_free_and_trim() {
++        let _guard = VULKAN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        let Some((_instance, _open, mut encoder)) = open_test_encoder() else {
++            return;
++        };
++
++        let busy = run_submission(&mut encoder, 51);
++        assert_eq!(busy, 51);
++        let pool_before = encoder.raw;
++
++        // Encode one command buffer (leaving 50 unused in `encoder.free`), then fail pool creation.
++        let buf = unsafe {
++            encoder.begin_encoding(None).unwrap();
++            encoder.end_encoding().unwrap()
++        };
++        unsafe {
++            encoder.reset_all_with(core::iter::once(buf), |_, _| {
++                Err(super::vk::Result::ERROR_OUT_OF_HOST_MEMORY)
++            });
++        }
++
++        assert_eq!(
++            encoder.raw, pool_before,
++            "existing command pool must be preserved when creating a replacement fails"
++        );
++        assert_eq!(
++            encoder.free.len(),
++            1,
++            "fallback path should free unused command buffers and keep the submitted one"
++        );
++        assert!(encoder.discarded.is_empty());
++
++        // Subsequent submissions continue to work cleanly on the retained pool.
++        let reused = run_submission(&mut encoder, 2);
++        assert_eq!(reused, 2);
++        assert_eq!(encoder.raw, pool_before);
++    }
++}
 diff --git a/src/vulkan/instance.rs b/src/vulkan/instance.rs
 index 1775875..cec4173 100644
 --- a/src/vulkan/instance.rs
@@ -2719,7 +3272,7 @@ index 1775875..cec4173 100644
 +    }
 +}
 diff --git a/src/vulkan/mod.rs b/src/vulkan/mod.rs
-index 51e7414..b41baca 100644
+index 51e7414..4d451b7 100644
 --- a/src/vulkan/mod.rs
 +++ b/src/vulkan/mod.rs
 @@ -167,6 +167,13 @@ pub struct InstanceShared {
@@ -2745,11 +3298,52 @@ index 51e7414..b41baca 100644
              entry: _,
              has_nv_optimus,
              android_sdk_version,
+@@ -275,6 +284,30 @@ impl Surface {
+             .expect("Surface should have a native Vulkan swapchain")
+             .set_next_present_time(present_timing);
+     }
++
++    /// Rune: the only rectangles the next present changed, in the swap chain's pixels
++    /// (`[left, top, right, bottom]` each). Empty means the whole surface. Ignored when the
++    /// surface is unconfigured, not a native Vulkan swap chain, or the device did not enable
++    /// `VK_KHR_incremental_present`. Cleared by present, acquire or discard.
++    pub fn set_present_rects(&self, rects: &[[i32; 4]]) {
++        let mut swapchain = self.swapchain.write();
++        if let Some(sc) = swapchain
++            .as_mut()
++            .and_then(|sc| sc.as_any_mut().downcast_mut::<swapchain::NativeSwapchain>())
++        {
++            sc.set_present_rects(rects);
++        }
++    }
++
++    /// Rune: whether this surface's active swap chain can forward partial present rectangles via
++    /// `VK_KHR_incremental_present`.
++    pub fn presents_rects(&self) -> bool {
++        let swapchain = self.swapchain.read();
++        swapchain
++            .as_ref()
++            .and_then(|sc| sc.as_any().downcast_ref::<swapchain::NativeSwapchain>())
++            .is_some_and(swapchain::NativeSwapchain::presents_rects)
++    }
+ }
+ 
+ #[derive(Debug)]
+@@ -323,6 +356,9 @@ struct DeviceExtensionFunctions {
+     debug_utils: Option<ext::debug_utils::Device>,
+     draw_indirect_count: Option<khr::draw_indirect_count::Device>,
+     timeline_semaphore: Option<ExtensionFn<khr::timeline_semaphore::Device>>,
++    /// Rune: `vkTrimCommandPool` from `VK_KHR_maintenance1` or core Vulkan 1.1
++    /// (gfx-rs/wgpu#10880).
++    maintenance1: Option<ExtensionFn<khr::maintenance1::Device>>,
+     ray_tracing: Option<RayTracingDeviceExtensionFunctions>,
+     ray_tracing_pipelines: Option<khr::ray_tracing_pipeline::Device>,
+     mesh_shading: Option<ext::mesh_shader::Device>,
 diff --git a/src/vulkan/swapchain/native.rs b/src/vulkan/swapchain/native.rs
-index 218b9ef16..85ea6d4df 100644
+index 218b9ef..f527d5c 100644
 --- a/src/vulkan/swapchain/native.rs
 +++ b/src/vulkan/swapchain/native.rs
-@@ -285,7 +285,7 @@ impl Surface for NativeSurface {
+@@ -285,9 +285,21 @@ impl Surface for NativeSurface {
              .collect::<Result<Vec<_>, _>>()?;
  
          let present_semaphores = (0..images.len())
@@ -2757,8 +3351,40 @@ index 218b9ef16..85ea6d4df 100644
 +            .map(|i| Arc::new(Mutex::new(SwapchainPresentSemaphores::new(&device.shared, i))))
              .collect::<Vec<_>>();
  
++        let incremental_present = device
++            .shared
++            .enabled_extensions
++            .contains(&khr::incremental_present::NAME);
++        let present_rects = PresentRects::new(
++            incremental_present,
++            vk::Extent2D {
++                width: config.extent.width,
++                height: config.extent.height,
++            },
++        );
++
          Ok(Box::new(NativeSwapchain {
-@@ -395,24 +395,15 @@ impl Swapchain for NativeSwapchain {
+             raw,
+             functor,
+@@ -299,6 +311,7 @@ impl Surface for NativeSurface {
+             next_acquire_index: 0,
+             present_semaphores,
+             next_present_time: None,
++            present_rects,
+         }))
+     }
+ 
+@@ -365,6 +378,9 @@ pub(crate) struct NativeSwapchain {
+     /// This must only be set if [`wgt::Features::VULKAN_GOOGLE_DISPLAY_TIMING`] is enabled, and
+     /// so the VK_GOOGLE_display_timing extension is present.
+     next_present_time: Option<vk::PresentTimeGOOGLE>,
++
++    /// Rune: pending `VK_KHR_incremental_present` rectangles for the next present.
++    present_rects: PresentRects,
+ }
+ 
+ impl Drop for NativeSwapchain {
+@@ -395,24 +411,15 @@ impl Swapchain for NativeSwapchain {
              unsafe { device.shared.raw.destroy_fence(fence, None) }
          }
  
@@ -2792,7 +3418,104 @@ index 218b9ef16..85ea6d4df 100644
      }
  
      unsafe fn acquire(
-@@ -681,8 +672,8 @@ impl NativeSwapchain {
+@@ -420,6 +427,7 @@ impl Swapchain for NativeSwapchain {
+         timeout: Option<core::time::Duration>,
+         fence: &crate::vulkan::Fence,
+     ) -> Result<crate::AcquiredSurfaceTexture<crate::api::Vulkan>, crate::SurfaceError> {
++        self.present_rects.on_acquire();
+         let mut timeout_ns = match timeout {
+             Some(duration) => duration.as_nanos() as u64,
+             None => u64::MAX,
+@@ -556,7 +564,7 @@ impl Swapchain for NativeSwapchain {
+         &mut self,
+         _texture: crate::vulkan::SurfaceTexture,
+     ) -> Result<(), crate::SurfaceError> {
+-        // TODO: Current implementation no-ops
++        self.present_rects.on_discard();
+         Ok(())
+     }
+ 
+@@ -588,14 +596,14 @@ impl Swapchain for NativeSwapchain {
+ 
+         let swapchains = [self.raw];
+         let image_indices = [texture.index];
+-        let vk_info = vk::PresentInfoKHR::default()
++        let mut vk_info = vk::PresentInfoKHR::default()
+             .swapchains(&swapchains)
+             .image_indices(&image_indices)
+             .wait_semaphores(&wait_semaphores);
+ 
+         let mut display_timing;
+         let present_times;
+-        let vk_info = if let Some(present_time) = self.next_present_time.take() {
++        if let Some(present_time) = self.next_present_time.take() {
+             debug_assert!(
+                 self.device
+                     .features
+@@ -605,23 +613,33 @@ impl Swapchain for NativeSwapchain {
+             present_times = [present_time];
+             display_timing = vk::PresentTimesInfoGOOGLE::default().times(&present_times);
+             // SAFETY: We know that VK_GOOGLE_display_timing is present because of the safety contract on `next_present_time`.
+-            vk_info.push_next(&mut display_timing)
+-        } else {
+-            vk_info
+-        };
++            vk_info = vk_info.push_next(&mut display_timing);
++        }
+ 
+-        let suboptimal = {
++        let present_rects = self.present_rects.take_for_present();
++        let present_region;
++        let mut present_regions;
++        if !present_rects.is_empty() {
++            present_region = [vk::PresentRegionKHR::default().rectangles(&present_rects)];
++            present_regions = vk::PresentRegionsKHR::default().regions(&present_region);
++            // SAFETY: `present_rects` is only non-empty when `VK_KHR_incremental_present`
++            // is enabled on the device, and `present_rects`, `present_region`, and
++            // `present_regions` all outlive `vk_info` and `queue_present`.
++            vk_info = vk_info.push_next(&mut present_regions);
++        }
++
++        let present_result = {
+             profiling::scope!("vkQueuePresentKHR");
+-            unsafe { self.functor.queue_present(queue.raw, &vk_info) }.map_err(|error| {
+-                match error {
+-                    vk::Result::ERROR_OUT_OF_DATE_KHR => crate::SurfaceError::Outdated,
+-                    vk::Result::ERROR_SURFACE_LOST_KHR => crate::SurfaceError::Lost,
+-                    // We don't use VK_EXT_full_screen_exclusive
+-                    // VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT
+-                    _ => map_host_device_oom_and_lost_err(error).into(),
+-                }
+-            })?
++            unsafe { self.functor.queue_present(queue.raw, &vk_info) }
+         };
++        self.present_rects.on_present_result(present_result.is_ok());
++        let suboptimal = present_result.map_err(|error| match error {
++            vk::Result::ERROR_OUT_OF_DATE_KHR => crate::SurfaceError::Outdated,
++            vk::Result::ERROR_SURFACE_LOST_KHR => crate::SurfaceError::Lost,
++            // We don't use VK_EXT_full_screen_exclusive
++            // VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT
++            _ => map_host_device_oom_and_lost_err(error).into(),
++        })?;
+         if suboptimal {
+             // We treat `VK_SUBOPTIMAL_KHR` as `VK_SUCCESS` on Android.
+             // On Android 10+, libvulkan's `vkQueuePresentKHR` implementation returns `VK_SUBOPTIMAL_KHR` if not doing pre-rotation
+@@ -647,6 +665,14 @@ impl NativeSwapchain {
+         self.raw
+     }
+ 
++    pub(crate) fn set_present_rects(&mut self, rects: &[[i32; 4]]) {
++        self.present_rects.set(rects);
++    }
++
++    pub(crate) fn presents_rects(&self) -> bool {
++        self.present_rects.supported()
++    }
++
+     pub fn set_next_present_time(&mut self, present_timing: vk::PresentTimeGOOGLE) {
+         let features = wgt::Features::VULKAN_GOOGLE_DISPLAY_TIMING;
+         if self.device.features.contains(features) {
+@@ -681,8 +707,8 @@ impl NativeSwapchain {
  }
  
  /// Semaphore used to acquire a swapchain image.
@@ -2802,7 +3525,7 @@ index 218b9ef16..85ea6d4df 100644
      /// A semaphore that is signaled when this image is safe for us to modify.
      ///
      /// When [`vkAcquireNextImageKHR`] returns the index of the next swapchain
-@@ -730,8 +721,9 @@ struct SwapchainAcquireSemaphore {
+@@ -730,8 +756,9 @@ struct SwapchainAcquireSemaphore {
  }
  
  impl SwapchainAcquireSemaphore {
@@ -2813,7 +3536,7 @@ index 218b9ef16..85ea6d4df 100644
              acquire: device
                  .new_binary_semaphore(&format!("SwapchainImageSemaphore: Index {index} acquire"))?,
              should_wait_for_acquire: true,
-@@ -766,15 +758,28 @@ impl SwapchainAcquireSemaphore {
+@@ -766,15 +793,28 @@ impl SwapchainAcquireSemaphore {
          self.should_wait_for_acquire = true;
      }
  
@@ -2845,7 +3568,7 @@ index 218b9ef16..85ea6d4df 100644
      /// A pool of semaphores for ordering presentation after drawing.
      ///
      /// The first [`present_index`] semaphores in this vector are:
-@@ -821,8 +826,9 @@ struct SwapchainPresentSemaphores {
+@@ -821,8 +861,9 @@ struct SwapchainPresentSemaphores {
  }
  
  impl SwapchainPresentSemaphores {
@@ -2856,7 +3579,7 @@ index 218b9ef16..85ea6d4df 100644
              present: Vec::new(),
              present_index: 0,
              frame_index,
-@@ -876,10 +882,23 @@ impl SwapchainPresentSemaphores {
+@@ -876,10 +917,23 @@ impl SwapchainPresentSemaphores {
          self.present[0..self.present_index].to_vec()
      }
  
@@ -2882,3 +3605,180 @@ index 218b9ef16..85ea6d4df 100644
              }
          }
      }
+@@ -935,3 +989,176 @@ impl<'a> SwapchainSubmissionSemaphoreGuard for NativeSwapchainSubmissionSemaphor
+             .map(SemaphoreType::Binary)
+     }
+ }
++
++/// Rune: converts a `[left, top, right, bottom]` pixel rectangle into a `vk::RectLayerKHR`
++/// clamped to `extent`. Returns `None` if the clamped rectangle is empty.
++fn clamp_present_rect(rect: [i32; 4], extent: vk::Extent2D) -> Option<vk::RectLayerKHR> {
++    let max_w = i32::try_from(extent.width).unwrap_or(i32::MAX);
++    let max_h = i32::try_from(extent.height).unwrap_or(i32::MAX);
++    let x0 = rect[0].clamp(0, max_w);
++    let y0 = rect[1].clamp(0, max_h);
++    let x1 = rect[2].clamp(0, max_w);
++    let y1 = rect[3].clamp(0, max_h);
++    if x1 <= x0 || y1 <= y0 {
++        return None;
++    }
++    Some(vk::RectLayerKHR {
++        offset: vk::Offset2D { x: x0, y: y0 },
++        extent: vk::Extent2D {
++            width: (x1 - x0) as u32,
++            height: (y1 - y0) as u32,
++        },
++        layer: 0,
++    })
++}
++
++/// Rune: swapchain-side state for `VK_KHR_incremental_present`.
++///
++/// Ignored without the extension; clamps rects to the swapchain image extent; drops stale rects
++/// on acquire or discard; and forces a swapchain's first present and the present after any
++/// failed present to damage the whole surface.
++struct PresentRects {
++    supported: bool,
++    extent: vk::Extent2D,
++    presented_once: bool,
++    rects: Vec<vk::RectLayerKHR>,
++}
++
++impl PresentRects {
++    fn new(supported: bool, extent: vk::Extent2D) -> Self {
++        Self {
++            supported,
++            extent,
++            presented_once: false,
++            rects: Vec::new(),
++        }
++    }
++
++    fn supported(&self) -> bool {
++        self.supported
++    }
++
++    fn set(&mut self, rects: &[[i32; 4]]) {
++        self.rects.clear();
++        if !self.supported {
++            return;
++        }
++        for &rect in rects {
++            if let Some(clamped) = clamp_present_rect(rect, self.extent) {
++                self.rects.push(clamped);
++            }
++        }
++    }
++
++    fn on_acquire(&mut self) {
++        self.rects.clear();
++    }
++
++    fn on_discard(&mut self) {
++        self.rects.clear();
++    }
++
++    fn take_for_present(&mut self) -> Vec<vk::RectLayerKHR> {
++        let rects = core::mem::take(&mut self.rects);
++        if !self.supported || !self.presented_once {
++            return Vec::new();
++        }
++        rects
++    }
++
++    fn on_present_result(&mut self, ok: bool) {
++        self.presented_once = ok;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn ext(width: u32, height: u32) -> vk::Extent2D {
++        vk::Extent2D { width, height }
++    }
++
++    fn unpack(r: vk::RectLayerKHR) -> (i32, i32, u32, u32, u32) {
++        (r.offset.x, r.offset.y, r.extent.width, r.extent.height, r.layer)
++    }
++
++    fn unpack_all(rs: Vec<vk::RectLayerKHR>) -> Vec<(i32, i32, u32, u32, u32)> {
++        rs.into_iter().map(unpack).collect()
++    }
++
++    #[test]
++    fn clamp_present_rect_handles_bounds_empty_and_overflow() {
++        let e = ext(100, 50);
++        assert_eq!(clamp_present_rect([10, 5, 30, 25], e).map(unpack), Some((10, 5, 20, 20, 0)));
++        assert_eq!(clamp_present_rect([-10, -20, 150, 80], e).map(unpack), Some((0, 0, 100, 50, 0)));
++        assert_eq!(
++            clamp_present_rect([i32::MIN, i32::MIN, i32::MAX, i32::MAX], e).map(unpack),
++            Some((0, 0, 100, 50, 0))
++        );
++        // Empty, inverted, or fully out-of-bounds rectangles are dropped.
++        assert!(clamp_present_rect([10, 10, 10, 20], e).is_none());
++        assert!(clamp_present_rect([20, 10, 10, 20], e).is_none());
++        assert!(clamp_present_rect([100, 0, 120, 10], e).is_none());
++        assert!(clamp_present_rect([-50, -50, -10, -10], e).is_none());
++        assert!(clamp_present_rect([0, 0, 10, 10], ext(0, 50)).is_none());
++    }
++
++    #[test]
++    fn present_rects_first_and_post_failure_presents_are_whole() {
++        let mut state = PresentRects::new(true, ext(200, 100));
++        assert!(state.supported());
++
++        // First present must always be whole, even if rects were staged.
++        state.set(&[[10, 10, 20, 20]]);
++        assert!(state.take_for_present().is_empty());
++        state.on_present_result(true);
++
++        // Subsequent present forwards clamped rects and consumes them.
++        state.set(&[[-5, 10, 25, 120]]);
++        assert_eq!(unpack_all(state.take_for_present()), alloc::vec![(0, 10, 25, 90, 0)]);
++        assert!(state.take_for_present().is_empty());
++        state.on_present_result(true);
++
++        // Empty slice explicitly clears staged rects -> whole surface.
++        state.set(&[[1, 2, 3, 4]]);
++        state.set(&[]);
++        assert!(state.take_for_present().is_empty());
++        state.on_present_result(true);
++
++        // A failed present forces the following present to be whole.
++        state.set(&[[1, 2, 3, 4]]);
++        let _ = state.take_for_present();
++        state.on_present_result(false);
++        state.set(&[[1, 2, 3, 4]]);
++        assert!(state.take_for_present().is_empty());
++        state.on_present_result(true);
++
++        // Once a whole present succeeds again, partial rects resume.
++        state.set(&[[4, 5, 14, 15]]);
++        assert_eq!(unpack_all(state.take_for_present()), alloc::vec![(4, 5, 10, 10, 0)]);
++    }
++
++    #[test]
++    fn present_rects_acquire_discard_and_unsupported_rules() {
++        let mut state = PresentRects::new(true, ext(100, 100));
++        state.on_present_result(true);
++
++        // Acquire drops stale rects from an earlier frame.
++        state.set(&[[1, 1, 10, 10]]);
++        state.on_acquire();
++        assert!(state.take_for_present().is_empty());
++
++        // Discard drops staged rects.
++        state.set(&[[1, 1, 10, 10]]);
++        state.on_discard();
++        assert!(state.take_for_present().is_empty());
++
++        // Without VK_KHR_incremental_present, set is ignored and presents stay whole.
++        let mut unsupported = PresentRects::new(false, ext(100, 100));
++        assert!(!unsupported.supported());
++        unsupported.on_present_result(true);
++        unsupported.set(&[[0, 0, 10, 10]]);
++        assert!(unsupported.take_for_present().is_empty());
++    }
++}
