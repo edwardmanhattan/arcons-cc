@@ -31,6 +31,7 @@
       <a href="picture.html">Picture</a>
       <a href="control.html">Control</a>
       <a href="verification.html">Verification</a>
+      <a href="../deployment/index.html">Deployment</a>
     </nav>
   </div>
 </header>
@@ -40,7 +41,7 @@
 <section id="start">
   <h2>The start order</h2>
   <p>
-    The start order is deliberate. A flag must answer before the program touches the network. The log
+    The start order is deliberate. The program must answer a flag before it touches the network. The log
     must start before the program writes a line. The GPU pin must happen before Rune starts a thread.
     The configuration is read before the window opens.
   </p>
@@ -54,7 +55,7 @@
   </ol>
 
   <figure class="code">
-    <figcaption><strong>src/main.rs</strong> · the order, with the comments that say why</figcaption>
+    <figcaption><strong>src/main.rs</strong> · the order, with the comments that say why (shortened)</figcaption>
     <pre><code>let args = config::Args::parse(std::env::args().skip(1))?;
 
 // `--version` and `--help` answer without opening a log file, a config, or a socket.
@@ -124,7 +125,7 @@ match args.command {
 <section id="threads">
   <h2>The threads and the channels</h2>
   <p>
-    There are four kinds of worker thread. They do not share mutable domain state. They send values to
+    There are five kinds of worker thread. They do not share mutable domain state. They send values to
     the view loop. The view loop is the only writer of <code>State</code>.
   </p>
 
@@ -133,14 +134,14 @@ match args.command {
       <h3>Ownership and message direction</h3>
       <span>Rendered with Pele</span>
     </div>
-    <div class="diagram" id="threads" role="img" aria-label="Threads: the view loop owns State; reads, socket, map, control, and relay threads send messages to it."></div>
+    <div class="diagram" id="thread-map" role="img" aria-label="Threads: the view loop owns State; reads, socket, map, control, and relay threads send messages to it."></div>
     <figcaption>
       The arrows show messages, not calls. A worker never calls <code>view</code>. A worker never
       writes <code>State</code>.
     </figcaption>
     <details class="source">
       <summary>Diagram source</summary>
-      <pre id="threads-source">flowchart LR
+      <pre id="thread-map-source">flowchart LR
   subgraph Loop["View loop - the only owner of State"]
     STATE["State&lt;br/&gt;picture, workspaces, panes, link"]
     VIEW["view function&lt;br/&gt;builds an El tree"]
@@ -236,7 +237,7 @@ match args.command {
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/data/thread.rs</strong> · <code>Backend::spawn</code></figcaption>
+    <figcaption><strong>src/data/thread.rs</strong> · <code>Backend::spawn</code> (shortened)</figcaption>
     <pre><code>let (commands, mut incoming) = unbounded_channel::&lt;Command&gt;();
 let (outgoing, replies) = channel::&lt;Reply&gt;();
 
@@ -293,7 +294,7 @@ pub fn try_recv(&amp;self) -&gt; Option&lt;Reply&gt; {
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/live/actor.rs</strong> · the update values</figcaption>
+    <figcaption><strong>src/live/actor.rs</strong> · the update values (shortened)</figcaption>
     <pre><code>pub enum Update {
     Connected,
     Picture(Vec&lt;FeedPosition&gt;),      // the standing picture, re-read after a connect
@@ -336,15 +337,12 @@ pub fn try_recv(&amp;self) -&gt; Option&lt;Reply&gt; {
   Connecting --&gt; Reading: connected
   Reading --&gt; Live: picture read and trusted
   Reading --&gt; Backoff: read failed
-  Live --&gt; Untrusted: disconnect
-  Untrusted --&gt; Backoff
+  Live --&gt; Backoff: disconnect or refusal 100
   Backoff --&gt; Connecting: delay ended
-  Backoff --&gt; Stopped: stop token
   Connecting --&gt; Stopped: refusal 101, 103, 107
   Live --&gt; Refreshing: refusal 109
   Refreshing --&gt; Connecting: token refreshed
-  Live --&gt; Backoff: refusal 100 or unknown
-  Live --&gt; Stopped: stop token</pre>
+  Live --&gt; Stopped: stop or refusal 101, 103, 107</pre>
     </details>
   </figure>
 
@@ -406,7 +404,7 @@ pub fn try_recv(&amp;self) -&gt; Option&lt;Reply&gt; {
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/ui/mod.rs</strong> · <code>drain_socket</code> and <code>apply_update</code></figcaption>
+    <figcaption><strong>src/ui/mod.rs</strong> · <code>drain_socket</code> and <code>apply_update</code> (shortened)</figcaption>
     <pre><code>fn drain_socket(state: &amp;mut State) -&gt; bool {
     let updates: Vec&lt;crate::live::Update&gt; = match &amp;state.live {
         Some(live) =&gt; std::iter::from_fn(|| live.try_recv()).collect(),

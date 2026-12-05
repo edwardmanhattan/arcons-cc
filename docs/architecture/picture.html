@@ -17,7 +17,7 @@
     <h1>Architecture III: the picture, from wire to pixel</h1>
     <p class="lede">
       The wall gets the fleet by two transports. It builds one model from both. The map thread draws
-      the water. The marker layer projects each hull with the frame that the map thread drew.
+      the map. The marker layer projects each hull with the frame that the map thread drew.
     </p>
     <p class="meta">
       Code: <code>src/data/types.rs</code>, <code>src/units/</code>, <code>src/map/</code>,
@@ -30,6 +30,7 @@
       <a href="picture.html" aria-current="page">Picture</a>
       <a href="control.html">Control</a>
       <a href="verification.html">Verification</a>
+      <a href="../deployment/index.html">Deployment</a>
     </nav>
   </div>
 </header>
@@ -106,7 +107,7 @@
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/data/types.rs</strong> · the wire type for one hull</figcaption>
+    <figcaption><strong>src/data/types.rs</strong> · the wire type for one hull (shortened)</figcaption>
     <pre><code>pub struct FeedPosition {
     pub id_unit: i64,
     pub name: String,
@@ -175,7 +176,7 @@ pub struct FeedFix {
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/live/wire.rs</strong> · one <code>live-feed</code> publication</figcaption>
+    <figcaption><strong>src/live/wire.rs</strong> · one <code>live-feed</code> publication (shortened)</figcaption>
     <pre><code>pub struct LiveFix {
     pub id_unit: i64,
     pub name: String,
@@ -258,7 +259,7 @@ pub struct FeedFix {
     <span class="label">A read is a snapshot</span>
     <p>
       A fix from the standing read has <code>travel: None</code>. The marker appears where the server
-      puts it. It does not fly there from its old position. On a reconnect, a flight across the sea
+      puts it. It does not fly there from its old position. On a reconnect, a jump across the map
       would show a movement that did not occur.
     </p>
   </div>
@@ -388,7 +389,7 @@ pub fn glyph_with(&amp;self, now: Instant, stale_after: Duration) -&gt; Option&l
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/map/thread.rs</strong> · the start of the map thread</figcaption>
+    <figcaption><strong>src/map/thread.rs</strong> · the start of the map thread (shortened)</figcaption>
     <pre><code>let cache = crate::map::cache_path();
 if let Err(e) = crate::map::render::prepare_cache(&amp;cache) {
     *error.lock().expect("the error slot is not poisoned") = Some(e.to_string());
@@ -481,7 +482,7 @@ impl Rendered {
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/ui/markers.rs</strong> · <code>place</code> and one placement</figcaption>
+    <figcaption><strong>src/ui/markers.rs</strong> · <code>place</code> and one placement (shortened)</figcaption>
     <pre><code>pub fn place(
     picture: &amp;crate::units::Picture,
     frame: &amp;Rendered,
