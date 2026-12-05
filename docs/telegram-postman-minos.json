@@ -1,0 +1,2119 @@
+{
+  "info": {
+    "_postman_id": "00f2fa78-1c2b-4367-ac42-1a56ec2d4f51",
+    "name": "Minos — Operational Telegram API",
+    "description": "The operational telegram: sending a message along a command chain, and reading what arrived.\n\nEvery route requires a bearer access token issued by the Minos API (`POST /auth/login` on the\nAPI's own document). The token is verified LOCALLY by this service — the signing secret is\nshared — so a token the API issued works here without an extra hop.\n\n**A token carrying the forced-password-change claim is refused with 403 on every route.** This\nservice has no password-change route to exempt; the API's document describes that gate.\n\n\nContact Support:\n Name: Minos backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "30678121"
+  },
+  "item": [
+    {
+      "name": "me",
+      "item": [
+        {
+          "name": "Who the caller is, and which command posts they hold",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me"
+              ]
+            },
+            "description": "The operational answer to \"where do I stand\", which inside an exercise comes from the\nparticipant roster.\n\n**AN OPERATOR WITH NO POSTS IS A REAL ANSWER, NOT AN ERROR.** Most accounts hold none. Such\nan operator may receive a telegram and cannot send one, and this route tells a client which\nit is before it offers a compose button.\n\n`posts` is ordered as the org chart is drawn — highest echelon first — so a sender who holds\nseveral sees the one they will speak from FIRST. See `origin_post_id` on the send request\nfor choosing another.\n"
+          },
+          "response": [
+            {
+              "name": "The caller's identity and their posts.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "me"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 2547,\n  \"message\": \"string\",\n  \"data\": {\n    \"operator\": {\n      \"id\": 9431,\n      \"username\": \"string\",\n      \"name\": \"string\",\n      \"active\": true,\n      \"nrp\": \"string\",\n      \"pangkat\": \"string\",\n      \"jabatan\": \"string\"\n    },\n    \"posts\": [\n      {\n        \"id\": 1371,\n        \"id_organisation\": 5980,\n        \"name\": \"KORPS MARINIR\",\n        \"organisation_name\": \"string\",\n        \"position_title\": \"string\",\n        \"parent_id\": 4\n      },\n      {\n        \"id\": 6797,\n        \"id_organisation\": 6088,\n        \"name\": \"KORPS MARINIR\",\n        \"organisation_name\": \"string\",\n        \"position_title\": \"string\",\n        \"parent_id\": 4\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "No token, or one that failed verification. **Also returned when the account behind a\nvalid token no longer exists** — the credential is stale and the client should sign in\nagain, which is why this is 401 rather than an empty 200.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "me"
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            },
+            {
+              "name": "The account is still on a forced password change. The `data.code` marker is what a\nclient routes on — the API uses the same value, so one branch handles both services.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "me"
+                  ]
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 403,\n  \"message\": \"A password change is required before this account can be used.\",\n  \"data\": {\n    \"code\": \"password_change_required\"\n  }\n}"
+            },
+            {
+              "name": "The link to the API's operator directory failed — the API is down, or the shared service\ntoken was not accepted. Nothing about the caller's request is wrong, and a retry after the\nAPI recovers will succeed.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "me"
+                  ]
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "message-degrees",
+      "item": [
+        {
+          "name": "The Derajat grades a telegram may carry",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/message-degrees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "message-degrees"
+              ]
+            },
+            "description": "[7.7] Derajat. **Every telegram carries a grade**, so this is the first thing a send form\nneeds and it needs nothing else from the database.\n\nOrdered by the grade's precedence and NOT alphabetically: sorting the four names gives\nBIASA, KILAT, SANGAT SEGERA, SEGERA, which is wrong.\n"
+          },
+          "response": [
+            {
+              "name": "The grades, least urgent first.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/message-degrees",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "message-degrees"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 2175,\n  \"message\": \"string\",\n  \"data\": [\n    {\n      \"id\": 6825,\n      \"name\": \"SEGERA\",\n      \"precedence\": 698,\n      \"id_name\": \"string\",\n      \"description_en\": \"string\"\n    },\n    {\n      \"id\": 8295,\n      \"name\": \"SEGERA\",\n      \"precedence\": 2904,\n      \"id_name\": \"string\",\n      \"description_en\": \"string\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/message-degrees",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "message-degrees"
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            },
+            {
+              "name": "This service's own database did not answer. The request was fine and a retry is the right\nresponse; the cause is in the service's log and not in this body, because the specifics\ndescribe the inside of the deployment.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/message-degrees",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "message-degrees"
+                  ]
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "addressing",
+      "item": [
+        {
+          "name": "Where the caller's telegrams come from, who they may address, and what they must copy",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/addressing?organisation_id=1&origin_post_id=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "addressing"
+              ],
+              "query": [
+                {
+                  "key": "organisation_id",
+                  "value": "1",
+                  "description": "The standing structure to address within. A chain is a path inside ONE structure."
+                },
+                {
+                  "key": "origin_post_id",
+                  "value": "1",
+                  "description": "The post the caller speaks from, when they hold more than one in this structure. Omit it\nfor the most senior post they hold, which is the ordinary case.\n"
+                }
+              ]
+            },
+            "description": "**THE PICKER, AND THE SAME TRAVERSAL THE SEND RUNS.** A client builds its recipient list from\nthis and cannot thereby offer somebody the send then refuses.\n\n`addressable` holds one entry per post the caller can reach, each with the posts that entry\nobliges them to copy. `blocked` holds the posts somebody commands that this origin CANNOT\nreach, with the reason — returned rather than dropped, because \"that person is not in the\nlist\" is not something an operator can act on.\n\n`speakable` is the operator's **\"send on behalf of\"** list: every commanded post in this\nstructure other than the caller's own, and only for a caller holding `send_as`. Empty\notherwise.\n\n`refusals` non-empty means the caller cannot send **as themselves** here: they hold no post,\nor named one they do not hold. **It is not the end of the story for a relay operator** —\n`speakable` is still populated, and naming one of those posts as `origin_post_id` succeeds.\n"
+          },
+          "response": [
+            {
+              "name": "The picker's answer. `origin` is ABSENT when the caller holds no post here, and\n`addressable` is then empty.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/addressing?organisation_id=8250&origin_post_id=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "addressing"
+                  ],
+                  "query": [
+                    {
+                      "description": "The standing structure to address within. A chain is a path inside ONE structure.",
+                      "key": "organisation_id",
+                      "value": "8250"
+                    },
+                    {
+                      "description": "The post the caller speaks from, when they hold more than one in this structure. Omit it\nfor the most senior post they hold, which is the ordinary case.\n",
+                      "key": "origin_post_id",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 2533,\n  \"message\": \"string\",\n  \"data\": {\n    \"origin\": {\n      \"id\": 9374,\n      \"id_organisation\": 1244,\n      \"name\": \"KORPS MARINIR\",\n      \"organisation_name\": \"string\",\n      \"position_title\": \"string\",\n      \"parent_id\": 4\n    },\n    \"addressable\": [\n      {\n        \"addressee\": {\n          \"user_id\": 2620,\n          \"post\": {\n            \"id\": 2641,\n            \"id_organisation\": 2199,\n            \"name\": \"KORPS MARINIR\",\n            \"organisation_name\": \"string\",\n            \"position_title\": \"string\",\n            \"parent_id\": 4\n          }\n        },\n        \"required_cc\": [\n          {\n            \"user_id\": 4004,\n            \"post\": {\n              \"id\": 3628,\n              \"id_organisation\": 4067,\n              \"name\": \"KORPS MARINIR\",\n              \"organisation_name\": \"string\",\n              \"position_title\": \"string\",\n              \"parent_id\": 4\n            }\n          },\n          {\n            \"user_id\": 3063,\n            \"post\": {\n              \"id\": 1782,\n              \"id_organisation\": 8533,\n              \"name\": \"KORPS MARINIR\",\n              \"organisation_name\": \"string\",\n              \"position_title\": \"string\",\n              \"parent_id\": 4\n            }\n          }\n        ]\n      },\n      {\n        \"addressee\": {\n          \"user_id\": 4130,\n          \"post\": {\n            \"id\": 9966,\n            \"id_organisation\": 3245,\n            \"name\": \"KORPS MARINIR\",\n            \"organisation_name\": \"string\",\n            \"position_title\": \"string\",\n            \"parent_id\": 4\n          }\n        },\n        \"required_cc\": [\n          {\n            \"user_id\": 5907,\n            \"post\": {\n              \"id\": 3917,\n              \"id_organisation\": 9024,\n              \"name\": \"KORPS MARINIR\",\n              \"organisation_name\": \"string\",\n              \"position_title\": \"string\",\n              \"parent_id\": 4\n            }\n          },\n          {\n            \"user_id\": 8904,\n            \"post\": {\n              \"id\": 7558,\n              \"id_organisation\": 6075,\n              \"name\": \"KORPS MARINIR\",\n              \"organisation_name\": \"string\",\n              \"position_title\": \"string\",\n              \"parent_id\": 4\n            }\n          }\n        ]\n      }\n    ],\n    \"blocked\": [\n      {\n        \"post\": {\n          \"user_id\": 6357,\n          \"post\": {\n            \"id\": 8717,\n            \"id_organisation\": 3046,\n            \"name\": \"KORPS MARINIR\",\n            \"organisation_name\": \"string\",\n            \"position_title\": \"string\",\n            \"parent_id\": 4\n          }\n        },\n        \"reason\": \"detached\",\n        \"detail\": \"string\"\n      },\n      {\n        \"post\": {\n          \"user_id\": 340,\n          \"post\": {\n            \"id\": 4666,\n            \"id_organisation\": 3907,\n            \"name\": \"KORPS MARINIR\",\n            \"organisation_name\": \"string\",\n            \"position_title\": \"string\",\n            \"parent_id\": 4\n          }\n        },\n        \"reason\": \"detached\",\n        \"detail\": \"string\"\n      }\n    ],\n    \"refusals\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ],\n    \"speakable\": [\n      {\n        \"user_id\": 73,\n        \"post\": {\n          \"id\": 2995,\n          \"id_organisation\": 6735,\n          \"name\": \"KORPS MARINIR\",\n          \"organisation_name\": \"string\",\n          \"position_title\": \"string\",\n          \"parent_id\": 4\n        }\n      },\n      {\n        \"user_id\": 4943,\n        \"post\": {\n          \"id\": 1766,\n          \"id_organisation\": 2072,\n          \"name\": \"KORPS MARINIR\",\n          \"organisation_name\": \"string\",\n          \"position_title\": \"string\",\n          \"parent_id\": 4\n        }\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "The `organisation_id` query parameter is missing.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/addressing?organisation_id=8250&origin_post_id=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "addressing"
+                  ],
+                  "query": [
+                    {
+                      "description": "The standing structure to address within. A chain is a path inside ONE structure.",
+                      "key": "organisation_id",
+                      "value": "8250"
+                    },
+                    {
+                      "description": "The post the caller speaks from, when they hold more than one in this structure. Omit it\nfor the most senior post they hold, which is the ordinary case.\n",
+                      "key": "origin_post_id",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/addressing?organisation_id=8250&origin_post_id=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "addressing"
+                  ],
+                  "query": [
+                    {
+                      "description": "The standing structure to address within. A chain is a path inside ONE structure.",
+                      "key": "organisation_id",
+                      "value": "8250"
+                    },
+                    {
+                      "description": "The post the caller speaks from, when they hold more than one in this structure. Omit it\nfor the most senior post they hold, which is the ordinary case.\n",
+                      "key": "origin_post_id",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            },
+            {
+              "name": "The link to the API's operator directory failed — the API is down, or the shared service\ntoken was not accepted. Nothing about the caller's request is wrong, and a retry after the\nAPI recovers will succeed.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/addressing?organisation_id=8250&origin_post_id=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "addressing"
+                  ],
+                  "query": [
+                    {
+                      "description": "The standing structure to address within. A chain is a path inside ONE structure.",
+                      "key": "organisation_id",
+                      "value": "8250"
+                    },
+                    {
+                      "description": "The post the caller speaks from, when they hold more than one in this structure. Omit it\nfor the most senior post they hold, which is the ordinary case.\n",
+                      "key": "origin_post_id",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "telegrams",
+      "item": [
+        {
+          "name": "unread",
+          "item": [
+            {
+              "name": "How many telegrams the caller has not opened",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams/unread",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams",
+                    "unread"
+                  ]
+                },
+                "description": "The badge number, and the one thing a polling client needs on every tick. A page of messages\nwould answer the same question at a hundred times the cost.\n\n**THIS STATIC SEGMENT SITS BESIDE `/telegrams/{message_id}`** and is registered before it, so\na literal `unread` cannot be read as an id.\n"
+              },
+              "response": [
+                {
+                  "name": "The count of unread messages addressed to the caller.",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/unread",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        "unread"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 418,\n  \"message\": \"string\",\n  \"data\": {\n    \"unread\": 2770\n  }\n}"
+                },
+                {
+                  "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/unread",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        "unread"
+                      ]
+                    }
+                  },
+                  "status": "Unauthorized",
+                  "code": 401,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                },
+                {
+                  "name": "This service's own database did not answer. The request was fine and a retry is the right\nresponse; the cause is in the service's log and not in this body, because the specifics\ndescribe the inside of the deployment.",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/unread",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        "unread"
+                      ]
+                    }
+                  },
+                  "status": "Service Unavailable",
+                  "code": 503,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "{message_id}",
+          "item": [
+            {
+              "name": "read",
+              "item": [
+                {
+                  "name": "Mark the caller's copy read",
+                  "request": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/:message_id/read",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        ":message_id",
+                        "read"
+                      ],
+                      "variable": [
+                        {
+                          "key": "message_id",
+                          "value": "8250",
+                          "description": "The message's id."
+                        }
+                      ]
+                    },
+                    "description": "A5's functional read receipt — a real timestamp the sender is shown, not a display toggle.\n\n**THE FIRST OPEN IS THE ONE THAT COUNTS.** A second call changes nothing and reports\n`recorded: false`; the timestamp the sender sees never moves. That also makes the call safe\nto retry, which a polling client will do.\n\nOnly an addressee has a receipt to write. A message the caller merely sent is 404.\n"
+                  },
+                  "response": [
+                    {
+                      "name": "`recorded` is true when this call wrote the receipt, false when it was already written.\n**Already-read is a success, not a conflict**: the caller's intent is satisfied either way.",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/read",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "read"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 5987,\n  \"message\": \"string\",\n  \"data\": {\n    \"recorded\": false\n  }\n}"
+                    },
+                    {
+                      "name": "The id in the path is not a number.",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/read",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "read"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+                    },
+                    {
+                      "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/read",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "read"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Unauthorized",
+                      "code": 401,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                    },
+                    {
+                      "name": "No such message, **or one the caller may not read**. The two are deliberately\nindistinguishable.",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/read",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "read"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Not Found",
+                      "code": 404,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                    },
+                    {
+                      "name": "This service's own database did not answer. The request was fine and a retry is the right\nresponse; the cause is in the service's log and not in this body, because the specifics\ndescribe the inside of the deployment.",
+                      "originalRequest": {
+                        "method": "POST",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/read",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "read"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Service Unavailable",
+                      "code": 503,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "receipts",
+              "item": [
+                {
+                  "name": "The per-recipient read state of a message the caller sent",
+                  "request": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/:message_id/receipts",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        ":message_id",
+                        "receipts"
+                      ],
+                      "variable": [
+                        {
+                          "key": "message_id",
+                          "value": "8250",
+                          "description": "The message's id."
+                        }
+                      ]
+                    },
+                    "description": "**THE SENDER'S INSTRUMENT.** A recipient seeing who else has opened a message is information\nthe concept does not grant them.\n\nA recipient — or anyone else — asking for this gets **404**, the same answer as a missing id.\nA 403 would confirm the message exists and that the caller was on it, which is more than the\nquestion deserves.\n"
+                  },
+                  "response": [
+                    {
+                      "name": "Every recipient of the message, with their own read timestamp when they opened it.",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/receipts",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "receipts"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "OK",
+                      "code": 200,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 4576,\n  \"message\": \"string\",\n  \"data\": [\n    {\n      \"id\": 116,\n      \"id_user\": 1942,\n      \"kind\": \"to\",\n      \"created_at\": \"2013-02-16T18:28:07.388Z\",\n      \"created_by\": 1330,\n      \"name\": \"string\",\n      \"post_name\": \"string\",\n      \"read_at\": \"1981-12-11T21:03:25.065Z\"\n    },\n    {\n      \"id\": 4032,\n      \"id_user\": 1541,\n      \"kind\": \"cc\",\n      \"created_at\": \"2004-06-07T15:00:39.089Z\",\n      \"created_by\": 4353,\n      \"name\": \"string\",\n      \"post_name\": \"string\",\n      \"read_at\": \"1950-09-12T10:55:48.674Z\"\n    }\n  ]\n}"
+                    },
+                    {
+                      "name": "The id in the path is not a number.",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/receipts",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "receipts"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Bad Request",
+                      "code": 400,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+                    },
+                    {
+                      "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/receipts",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "receipts"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Unauthorized",
+                      "code": 401,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                    },
+                    {
+                      "name": "No such message, **or one the caller may not read**. The two are deliberately\nindistinguishable.",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/receipts",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "receipts"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Not Found",
+                      "code": 404,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                    },
+                    {
+                      "name": "This service's own database did not answer. The request was fine and a retry is the right\nresponse; the cause is in the service's log and not in this body, because the specifics\ndescribe the inside of the deployment.",
+                      "originalRequest": {
+                        "method": "GET",
+                        "header": [
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          },
+                          {
+                            "description": "Added as a part of security scheme: bearer",
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "url": {
+                          "raw": "{{baseUrl}}/telegrams/:message_id/receipts",
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "path": [
+                            "telegrams",
+                            ":message_id",
+                            "receipts"
+                          ],
+                          "variable": [
+                            {
+                              "key": "message_id",
+                              "value": "8250",
+                              "description": "The message's id."
+                            }
+                          ]
+                        }
+                      },
+                      "status": "Service Unavailable",
+                      "code": 503,
+                      "_postman_previewlanguage": "json",
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "cookie": [],
+                      "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "One telegram, if the caller is either end of it",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams/:message_id",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams",
+                    ":message_id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "message_id",
+                      "value": "8250",
+                      "description": "The message's id."
+                    }
+                  ]
+                },
+                "description": "Readable by the sender and by every addressee. **A message the caller is neither end of does\nnot exist as far as this route is concerned** — it answers 404, the same as a missing id,\nbecause distinguishing the two would let a caller enumerate which ids exist.\n"
+              },
+              "response": [
+                {
+                  "name": "The telegram, with its recipients and their read state.",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/:message_id",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        ":message_id"
+                      ],
+                      "variable": [
+                        {
+                          "key": "message_id",
+                          "value": "8250",
+                          "description": "The message's id."
+                        }
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 9406,\n  \"message\": \"string\",\n  \"data\": {\n    \"id\": 9966,\n    \"id_organisation\": 1142,\n    \"id_sender\": 5000,\n    \"origin_node_id\": 6292,\n    \"classification\": \"TERBUKA\",\n    \"id_degree\": 7842,\n    \"content\": \"string\",\n    \"created_at\": \"1993-03-30T19:58:10.550Z\",\n    \"recipients\": [\n      {\n        \"id\": 6418,\n        \"id_user\": 3687,\n        \"kind\": \"to\",\n        \"created_at\": \"1972-12-31T06:53:44.872Z\",\n        \"created_by\": 523,\n        \"name\": \"string\",\n        \"post_name\": \"string\",\n        \"read_at\": \"1962-04-24T12:53:42.706Z\"\n      },\n      {\n        \"id\": 2976,\n        \"id_user\": 1554,\n        \"kind\": \"to\",\n        \"created_at\": \"1947-04-06T11:02:47.595Z\",\n        \"created_by\": 8733,\n        \"name\": \"string\",\n        \"post_name\": \"string\",\n        \"read_at\": \"1989-10-25T06:41:47.853Z\"\n      }\n    ],\n    \"sender_username\": \"string\",\n    \"sender_name\": \"string\",\n    \"origin_node_name\": \"string\",\n    \"border_color\": \"#FF0000\",\n    \"id_type\": 1293,\n    \"callsign\": \"string\",\n    \"sending_note\": \"string\",\n    \"group_name\": \"string\",\n    \"per\": \"string\",\n    \"registration_number\": \"string\",\n    \"relayed_for_user_id\": 4589,\n    \"relayed_for_name\": \"string\",\n    \"created_by\": 5228\n  }\n}"
+                },
+                {
+                  "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/:message_id",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        ":message_id"
+                      ],
+                      "variable": [
+                        {
+                          "key": "message_id",
+                          "value": "8250",
+                          "description": "The message's id."
+                        }
+                      ]
+                    }
+                  },
+                  "status": "Unauthorized",
+                  "code": 401,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                },
+                {
+                  "name": "No such message, **or one the caller may not read**. The two are deliberately\nindistinguishable.",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/:message_id",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        ":message_id"
+                      ],
+                      "variable": [
+                        {
+                          "key": "message_id",
+                          "value": "8250",
+                          "description": "The message's id."
+                        }
+                      ]
+                    }
+                  },
+                  "status": "Not Found",
+                  "code": 404,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                },
+                {
+                  "name": "This service's own database did not answer. The request was fine and a retry is the right\nresponse; the cause is in the service's log and not in this body, because the specifics\ndescribe the inside of the deployment.",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      },
+                      {
+                        "description": "Added as a part of security scheme: bearer",
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/telegrams/:message_id",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "telegrams",
+                        ":message_id"
+                      ],
+                      "variable": [
+                        {
+                          "key": "message_id",
+                          "value": "8250",
+                          "description": "The message's id."
+                        }
+                      ]
+                    }
+                  },
+                  "status": "Service Unavailable",
+                  "code": 503,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "cookie": [],
+                  "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "The caller's inbox or sent box",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/telegrams?box=inbox&page_size=25&page_number=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "telegrams"
+              ],
+              "query": [
+                {
+                  "key": "box",
+                  "value": "inbox",
+                  "description": "Which list. Anything else is a 400 rather than a silent default."
+                },
+                {
+                  "key": "page_size",
+                  "value": "25",
+                  "description": "Rows per page. Omitted means the API's default of 25. A value above 200 is CAPPED rather\nthan refused, because an unbounded page size is an unbounded query.\n"
+                },
+                {
+                  "key": "page_number",
+                  "value": "1",
+                  "description": "Which page, counting from 1."
+                },
+                {
+                  "key": "after",
+                  "value": "8250",
+                  "description": "Only messages with an id greater than this. **A filter applied before paging, not a\ncursor** — see the description above for why a polled client needs it.\n",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "One route for both boxes because the shape and the pagination are identical; `box` says which.\nDefaults to `inbox`.\n\n### Paged the same way the API is paged\n\n`page_size` and `page_number`, with a `metadata` object beside the data. **This is the API's\npagination and not a second scheme of this service's own**: the mobile client already pages\n`/api/v1` this way, and a client that had to learn one dialect per service would get the\noffsets wrong in exactly one of them. Newest first, always.\n\n`metadata.page_size` reports the size the query ACTUALLY used, so a request that omitted the\nparameter sees 25 rather than 0 — a metadata object must describe the page beside it.\n\n### `after` is a filter, not a cursor\n\n`after` narrows to messages whose id is greater, and it is applied BEFORE paging. It exists\nbecause this surface is polled: with a page number alone, a message arriving between two polls\nshifts page 1 by one, and the client re-reads what it already has — or, if more than a page\narrived, misses one. It does not replace the pagination.\n\nThe message's recipients are embedded, with their read state, so a list renders without a call\nper row.\n"
+          },
+          "response": [
+            {
+              "name": "A page of messages, with the metadata describing it. An empty array rather than null, so\na client iterates without a nil check.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams?box=inbox&page_size=25&page_number=1&after=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ],
+                  "query": [
+                    {
+                      "description": "Which list. Anything else is a 400 rather than a silent default.",
+                      "key": "box",
+                      "value": "inbox"
+                    },
+                    {
+                      "description": "Rows per page. Omitted means the API's default of 25. A value above 200 is CAPPED rather\nthan refused, because an unbounded page size is an unbounded query.\n",
+                      "key": "page_size",
+                      "value": "25"
+                    },
+                    {
+                      "description": "Which page, counting from 1.",
+                      "key": "page_number",
+                      "value": "1"
+                    },
+                    {
+                      "description": "Only messages with an id greater than this. **A filter applied before paging, not a\ncursor** — see the description above for why a polled client needs it.\n",
+                      "key": "after",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 9292,\n  \"message\": \"string\",\n  \"data\": [\n    {\n      \"id\": 1671,\n      \"id_organisation\": 1785,\n      \"id_sender\": 9754,\n      \"origin_node_id\": 3985,\n      \"classification\": \"TERBUKA\",\n      \"id_degree\": 4606,\n      \"content\": \"string\",\n      \"created_at\": \"1960-08-04T06:42:30.467Z\",\n      \"recipients\": [\n        {\n          \"id\": 8125,\n          \"id_user\": 601,\n          \"kind\": \"to\",\n          \"created_at\": \"1960-06-05T03:36:45.350Z\",\n          \"created_by\": 444,\n          \"name\": \"string\",\n          \"post_name\": \"string\",\n          \"read_at\": \"1999-04-14T08:18:25.460Z\"\n        },\n        {\n          \"id\": 5626,\n          \"id_user\": 9021,\n          \"kind\": \"cc\",\n          \"created_at\": \"1982-01-16T05:46:28.613Z\",\n          \"created_by\": 5538,\n          \"name\": \"string\",\n          \"post_name\": \"string\",\n          \"read_at\": \"2018-03-31T17:10:20.521Z\"\n        }\n      ],\n      \"sender_username\": \"string\",\n      \"sender_name\": \"string\",\n      \"origin_node_name\": \"string\",\n      \"border_color\": \"#FF0000\",\n      \"id_type\": 7285,\n      \"callsign\": \"string\",\n      \"sending_note\": \"string\",\n      \"group_name\": \"string\",\n      \"per\": \"string\",\n      \"registration_number\": \"string\",\n      \"relayed_for_user_id\": 6932,\n      \"relayed_for_name\": \"string\",\n      \"created_by\": 8965\n    },\n    {\n      \"id\": 6058,\n      \"id_organisation\": 5240,\n      \"id_sender\": 9052,\n      \"origin_node_id\": 9100,\n      \"classification\": \"TERBATAS\",\n      \"id_degree\": 7995,\n      \"content\": \"string\",\n      \"created_at\": \"2021-04-06T13:19:38.183Z\",\n      \"recipients\": [\n        {\n          \"id\": 748,\n          \"id_user\": 4289,\n          \"kind\": \"to\",\n          \"created_at\": \"1996-01-16T23:24:40.495Z\",\n          \"created_by\": 5272,\n          \"name\": \"string\",\n          \"post_name\": \"string\",\n          \"read_at\": \"1981-10-25T12:37:44.463Z\"\n        },\n        {\n          \"id\": 2712,\n          \"id_user\": 2135,\n          \"kind\": \"cc\",\n          \"created_at\": \"2008-11-14T08:35:49.017Z\",\n          \"created_by\": 883,\n          \"name\": \"string\",\n          \"post_name\": \"string\",\n          \"read_at\": \"1997-01-07T06:25:20.581Z\"\n        }\n      ],\n      \"sender_username\": \"string\",\n      \"sender_name\": \"string\",\n      \"origin_node_name\": \"string\",\n      \"border_color\": \"#FF0000\",\n      \"id_type\": 2769,\n      \"callsign\": \"string\",\n      \"sending_note\": \"string\",\n      \"group_name\": \"string\",\n      \"per\": \"string\",\n      \"registration_number\": \"string\",\n      \"relayed_for_user_id\": 7903,\n      \"relayed_for_name\": \"string\",\n      \"created_by\": 1038\n    }\n  ],\n  \"metadata\": {\n    \"total_records\": 5089,\n    \"total_pages\": 1150,\n    \"page_size\": 6255,\n    \"current_page\": 5368,\n    \"has_next_page\": true,\n    \"has_previous_page\": true\n  }\n}"
+            },
+            {
+              "name": "The `box` parameter is neither `inbox` nor `sent`.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams?box=inbox&page_size=25&page_number=1&after=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ],
+                  "query": [
+                    {
+                      "description": "Which list. Anything else is a 400 rather than a silent default.",
+                      "key": "box",
+                      "value": "inbox"
+                    },
+                    {
+                      "description": "Rows per page. Omitted means the API's default of 25. A value above 200 is CAPPED rather\nthan refused, because an unbounded page size is an unbounded query.\n",
+                      "key": "page_size",
+                      "value": "25"
+                    },
+                    {
+                      "description": "Which page, counting from 1.",
+                      "key": "page_number",
+                      "value": "1"
+                    },
+                    {
+                      "description": "Only messages with an id greater than this. **A filter applied before paging, not a\ncursor** — see the description above for why a polled client needs it.\n",
+                      "key": "after",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "No token, or one that failed verification — absent, malformed, forged, or expired. The\nfailure is not explained, because telling an expired token apart from a forged one tells an\nattacker which guesses were structurally valid. An expired token means refre",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams?box=inbox&page_size=25&page_number=1&after=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ],
+                  "query": [
+                    {
+                      "description": "Which list. Anything else is a 400 rather than a silent default.",
+                      "key": "box",
+                      "value": "inbox"
+                    },
+                    {
+                      "description": "Rows per page. Omitted means the API's default of 25. A value above 200 is CAPPED rather\nthan refused, because an unbounded page size is an unbounded query.\n",
+                      "key": "page_size",
+                      "value": "25"
+                    },
+                    {
+                      "description": "Which page, counting from 1.",
+                      "key": "page_number",
+                      "value": "1"
+                    },
+                    {
+                      "description": "Only messages with an id greater than this. **A filter applied before paging, not a\ncursor** — see the description above for why a polled client needs it.\n",
+                      "key": "after",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            },
+            {
+              "name": "This service's own database did not answer. The request was fine and a retry is the right\nresponse; the cause is in the service's log and not in this body, because the specifics\ndescribe the inside of the deployment.",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams?box=inbox&page_size=25&page_number=1&after=8250",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ],
+                  "query": [
+                    {
+                      "description": "Which list. Anything else is a 400 rather than a silent default.",
+                      "key": "box",
+                      "value": "inbox"
+                    },
+                    {
+                      "description": "Rows per page. Omitted means the API's default of 25. A value above 200 is CAPPED rather\nthan refused, because an unbounded page size is an unbounded query.\n",
+                      "key": "page_size",
+                      "value": "25"
+                    },
+                    {
+                      "description": "Which page, counting from 1.",
+                      "key": "page_number",
+                      "value": "1"
+                    },
+                    {
+                      "description": "Only messages with an id greater than this. **A filter applied before paging, not a\ncursor** — see the description above for why a polled client needs it.\n",
+                      "key": "after",
+                      "value": "8250"
+                    }
+                  ]
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Send a telegram",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.environment.set(\"bearerToken\", jsonData.data.access_token);",
+                  "}"
+                ],
+                "type": "text/javascript",
+                "packages": {},
+                "requests": {}
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  ""
+                ],
+                "type": "text/javascript",
+                "packages": {},
+                "requests": {}
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_organisation\": 1,\n  \"classification\": \"TERBUKA\",\n  \"id_degree\": 1,\n  \"content\": \"Hello World\",\n  \"to\": [\n    30\n  ],\n  \"origin_post_id\": 1,\n//   \"id_type\": 1895,\n  \"callsign\": \"string\",\n  \"sending_note\": \"-\",\n  \"group_name\": \"-\",\n  \"per\": \"string\",\n  \"registration_number\": \"string\",\n  \"cc\": [\n    // 6947,\n    // 6123\n  ]\n}",
+              "options": {
+                "raw": {
+                  "headerFamily": "json",
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/telegrams",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "telegrams"
+              ]
+            },
+            "description": "The only route that can refuse on the message's CONTENT, and the only one that writes.\n\n### The gates, in order\n\n1. **Permission.** `send_message` on `/system/telegrams`. A refusal is **403**, not 400: the\n   message is not malformed; the caller may not send.\n2. **Shape.** Grade, classification, content and at least one addressee. All the missing\n   pieces come back at once, so the form is fixed in one pass.\n3. **The chain.** The API decides. A `cc` error names every post the path passes through\n   that the request did not copy; a `to` error names the addressee that cannot be reached\n   and, when the problem is a hop rather than the recipient, the post on the way.\n\n### What is recorded\n\nThe origin post, the sender's identity, and a copy of every recipient's name and post as they\nwere at send time. A message is a record of who it reached, so a later rename does not\nrewrite it.\n\n**A RELAYED SEND RECORDS BOTH SIDES.** `id_sender` stays the account that performed it, and\n`relayed_for_user_id` / `relayed_for_name` name the commander it is for. Neither is absent in\nthe other's favour: the operator is accountable for what was written, and the commander is who\nit came from.\n\n**THE MESSAGE IS IMMUTABLE.** There is no update route and no delete route; see the header.\n"
+          },
+          "response": [
+            {
+              "name": "The telegram, as recorded, with its recipients.",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_organisation\": 3239,\n  \"classification\": \"RAHASIA\",\n  \"id_degree\": 8386,\n  \"content\": \"string\",\n  \"to\": [\n    6812\n  ],\n  \"origin_post_id\": 1892,\n  \"id_type\": 1895,\n  \"callsign\": \"string\",\n  \"sending_note\": \"string\",\n  \"group_name\": \"string\",\n  \"per\": \"string\",\n  \"registration_number\": \"string\",\n  \"cc\": [\n    6947,\n    6123\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "headerFamily": "json",
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 9406,\n  \"message\": \"string\",\n  \"data\": {\n    \"id\": 9966,\n    \"id_organisation\": 1142,\n    \"id_sender\": 5000,\n    \"origin_node_id\": 6292,\n    \"classification\": \"TERBUKA\",\n    \"id_degree\": 7842,\n    \"content\": \"string\",\n    \"created_at\": \"1993-03-30T19:58:10.550Z\",\n    \"recipients\": [\n      {\n        \"id\": 6418,\n        \"id_user\": 3687,\n        \"kind\": \"to\",\n        \"created_at\": \"1972-12-31T06:53:44.872Z\",\n        \"created_by\": 523,\n        \"name\": \"string\",\n        \"post_name\": \"string\",\n        \"read_at\": \"1962-04-24T12:53:42.706Z\"\n      },\n      {\n        \"id\": 2976,\n        \"id_user\": 1554,\n        \"kind\": \"to\",\n        \"created_at\": \"1947-04-06T11:02:47.595Z\",\n        \"created_by\": 8733,\n        \"name\": \"string\",\n        \"post_name\": \"string\",\n        \"read_at\": \"1989-10-25T06:41:47.853Z\"\n      }\n    ],\n    \"sender_username\": \"string\",\n    \"sender_name\": \"string\",\n    \"origin_node_name\": \"string\",\n    \"border_color\": \"#FF0000\",\n    \"id_type\": 1293,\n    \"callsign\": \"string\",\n    \"sending_note\": \"string\",\n    \"group_name\": \"string\",\n    \"per\": \"string\",\n    \"registration_number\": \"string\",\n    \"relayed_for_user_id\": 4589,\n    \"relayed_for_name\": \"string\",\n    \"created_by\": 5228\n  }\n}"
+            },
+            {
+              "name": "The message cannot be sent as submitted — a missing piece, an unknown grade, or a\nrefusal from the chain. `data.errors` lists every reason.",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_organisation\": 3239,\n  \"classification\": \"RAHASIA\",\n  \"id_degree\": 8386,\n  \"content\": \"string\",\n  \"to\": [\n    6812\n  ],\n  \"origin_post_id\": 1892,\n  \"id_type\": 1895,\n  \"callsign\": \"string\",\n  \"sending_note\": \"string\",\n  \"group_name\": \"string\",\n  \"per\": \"string\",\n  \"registration_number\": \"string\",\n  \"cc\": [\n    6947,\n    6123\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "headerFamily": "json",
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ]
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "No token, or the account behind it no longer exists.",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_organisation\": 3239,\n  \"classification\": \"RAHASIA\",\n  \"id_degree\": 8386,\n  \"content\": \"string\",\n  \"to\": [\n    6812\n  ],\n  \"origin_post_id\": 1892,\n  \"id_type\": 1895,\n  \"callsign\": \"string\",\n  \"sending_note\": \"string\",\n  \"group_name\": \"string\",\n  \"per\": \"string\",\n  \"registration_number\": \"string\",\n  \"cc\": [\n    6947,\n    6123\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "headerFamily": "json",
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "The caller may not use the operational net.",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_organisation\": 3239,\n  \"classification\": \"RAHASIA\",\n  \"id_degree\": 8386,\n  \"content\": \"string\",\n  \"to\": [\n    6812\n  ],\n  \"origin_post_id\": 1892,\n  \"id_type\": 1895,\n  \"callsign\": \"string\",\n  \"sending_note\": \"string\",\n  \"group_name\": \"string\",\n  \"per\": \"string\",\n  \"registration_number\": \"string\",\n  \"cc\": [\n    6947,\n    6123\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "headerFamily": "json",
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ]
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 400,\n  \"message\": \"Bad request\",\n  \"data\": {\n    \"errors\": [\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      },\n      {\n        \"field\": \"cc\",\n        \"message\": \"A telegram is copied at every post its chain passes through. Add `ALPHA`, `ROOT` to `cc`.\"\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "The link to the API's operator directory failed — the API is down, or the shared service\ntoken was not accepted. Nothing about the caller's request is wrong, and a retry after the\nAPI recovers will succeed.",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "description": "Added as a part of security scheme: bearer",
+                    "key": "Authorization",
+                    "value": "Bearer <token>"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_organisation\": 3239,\n  \"classification\": \"RAHASIA\",\n  \"id_degree\": 8386,\n  \"content\": \"string\",\n  \"to\": [\n    6812\n  ],\n  \"origin_post_id\": 1892,\n  \"id_type\": 1895,\n  \"callsign\": \"string\",\n  \"sending_note\": \"string\",\n  \"group_name\": \"string\",\n  \"per\": \"string\",\n  \"registration_number\": \"string\",\n  \"cc\": [\n    6947,\n    6123\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "headerFamily": "json",
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/telegrams",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "telegrams"
+                  ]
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status_code\": 401,\n  \"message\": \"Unauthorized\",\n  \"data\": {}\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{bearerToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "requests": {},
+        "exec": [
+          "const target = pm.environment.get('tgBaseUrl');",
+          "if (target) pm.collectionVariables.set('baseUrl', target);"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "requests": {},
+        "exec": [
+          ""
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8081/telegram/api/v1"
+    },
+    {
+      "key": "host",
+      "value": "telegram.minos.local"
+    },
+    {
+      "key": "baseUrl1",
+      "value": "https://{{host}}/telegram/api/v1"
+    }
+  ]
+}
