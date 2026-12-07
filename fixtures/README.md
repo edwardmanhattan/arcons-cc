@@ -259,14 +259,14 @@ not wire data.
 ## `ops/` — the operations contract, pinned 2026-12-07 (#348)
 
 The Minos backend carried no live operations on the recording machine, so these are **pinned to the
-Postman contract** (`docs/minos-backend-postman.json`, added in `0aa6701`), not recorded, and the
-register scene is the only consumer. When the backend has an operation, re-record them from the wire
-without changing a type; the shapes are the contract's.
+Postman contract** (`docs/minos-backend-postman.json`, added in `0aa6701`), not recorded. The
+register, the brief and the chain editor read them. When the backend has an operation, re-record
+them from the wire without changing a type; the shapes are the contract's.
 
 | file | what it is |
 | --- | --- |
 | `operations.json` | `GET /operations` — six summaries. Papua's `time_end` is **absent**, which is a window still being planned and the dash the register draws |
-| `operation-1.json` | `GET /operations/1` — the forest and the roster, four hulls and two placed, so the detail's counts have a fixture |
+| `operation-1.json` | `GET /operations/1` — the forest and the roster (#350): two roots, a post with a commander, a filled hull slot with its inherited commander, a dashed empty slot, and a leaf whose `children` is omitted. Four hulls, two placed, so the register and the editor share one detail |
 | `operation-types.json` | `GET /operation-types` — seven seeded joint types; the create form's lookup |
 | `helpers.json` | `GET /helpers` — the service branches the register's branch labels use |
 
