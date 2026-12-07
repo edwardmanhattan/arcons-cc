@@ -18,8 +18,9 @@ use serde::de::DeserializeOwned;
 
 use crate::deployment::Deployment;
 use crate::wire::{
-    CreateNode, CreateOperation, Envelope, Helpers, NodeParent, NodeUnit, OperationDetail,
-    OperationSummary, OperationType, PatchNode, RosterUnits, UserSummary, Viewpoint,
+    CreateNode, CreateOperation, Envelope, Helpers, NodeCommander, NodeParent, NodeUnit,
+    OperationDetail, OperationSummary, OperationType, PatchNode, RosterUnits, UserSummary,
+    Viewpoint,
 };
 
 /// How long one request may take. A register that hangs is a screen that never says what happened.
@@ -210,6 +211,26 @@ impl Client {
     ) -> Result<OperationDetail, WriteError> {
         let value = serde_json::to_value(body)
             .map_err(|_| WriteError::new("the node change would not serialise"))?;
+        self.write(
+            reqwest::Method::PATCH,
+            &format!("/operations/{operation}/nodes/{node}"),
+            Some(value),
+            &[200],
+        )
+    }
+
+    /// `PATCH /operations/{id}/nodes/{node_id}` with `id_commander` alone. A replacement, never a
+    /// clear.
+    pub fn set_commander(
+        &mut self,
+        operation: i64,
+        node: i64,
+        commander: i64,
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(NodeCommander {
+            id_commander: commander,
+        })
+        .map_err(|_| WriteError::new("the appointment would not serialise"))?;
         self.write(
             reqwest::Method::PATCH,
             &format!("/operations/{operation}/nodes/{node}"),
@@ -601,11 +622,15 @@ mod tests {
     fn a_400_keeps_each_request_field_and_a_404_names_the_resource() {
         let answer = Answer::new(
             400,
-            r#"{"status_code":400,"message":"Bad request","data":{"errors":{"name":"This field is required.","parent_id":"The parent is not in this operation."}}}"#
+            r#"{"status_code":400,"message":"Bad request","data":{"errors":{"name":"This field is required.","parent_id":"The parent is not in this operation.","id_commander":"The commander is not on one vertical line."}}}"#
                 .to_string(),
         );
         let error = WriteError::from_answer(answer);
-        assert_eq!(error.fields.len(), 2);
+        assert_eq!(error.fields.len(), 3);
+        assert_eq!(
+            error.fields.get("id_commander").map(String::as_str),
+            Some("The commander is not on one vertical line.")
+        );
         assert_eq!(
             error.fields.get("parent_id").map(String::as_str),
             Some("The parent is not in this operation.")

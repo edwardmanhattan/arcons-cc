@@ -640,6 +640,261 @@ impl Editor {
     }
 }
 
+/// How a person stands relative to the node being appointed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommanderRelation {
+    /// Commands nothing in this operation; appointable anywhere.
+    Free,
+    /// Already commands an ancestor or a direct child on the same vertical line; appointable.
+    OnChain,
+    /// Commands another branch (or a grandchild below the node); disabled.
+    Elsewhere,
+}
+
+/// The picker's answer for one person and one target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommanderRank {
+    pub relation: CommanderRelation,
+    /// The branch named when the person is elsewhere.
+    pub branch: Option<String>,
+    /// The nodes to light: the person's existing line and the target, with the path between them.
+    pub line: Vec<i64>,
+}
+
+/// The nodes a person commands, at any depth, in the wire's order.
+pub fn appointments(nodes: &[OperationNodeSummary], person: i64) -> Vec<i64> {
+    fn walk(nodes: &[OperationNodeSummary], person: i64, out: &mut Vec<i64>) {
+        for node in nodes {
+            if node.id_commander == Some(person) {
+                out.push(node.id);
+            }
+            walk(&node.children, person, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, person, &mut out);
+    out
+}
+
+/// Whether `ancestor` is strictly above `id`.
+pub fn is_ancestor(nodes: &[OperationNodeSummary], ancestor: i64, id: i64) -> bool {
+    if ancestor == id {
+        return false;
+    }
+    match parent_of(nodes, id) {
+        Some(parent) => parent.id == ancestor || is_ancestor(nodes, ancestor, parent.id),
+        None => false,
+    }
+}
+
+/// How many edges from the root.
+fn depth(nodes: &[OperationNodeSummary], id: i64) -> Option<usize> {
+    find(nodes, id)?;
+    let mut depth = 0;
+    let mut current = id;
+    while let Some(parent) = parent_of(nodes, current) {
+        depth += 1;
+        current = parent.id;
+    }
+    Some(depth)
+}
+
+/// The ids from `top` down to `bottom`, inclusive. `top` must be an ancestor of `bottom`.
+fn path_ids(nodes: &[OperationNodeSummary], top: i64, bottom: i64) -> Vec<i64> {
+    let mut line = vec![bottom];
+    let mut current = bottom;
+    while current != top {
+        let Some(parent) = parent_of(nodes, current) else {
+            break;
+        };
+        line.push(parent.id);
+        current = parent.id;
+    }
+    line.reverse();
+    line
+}
+
+/// Whether every id in the set lies on one root-to-leaf path (no siblings, no two branches).
+fn one_vertical_line(nodes: &[OperationNodeSummary], ids: &[i64]) -> bool {
+    for (index, a) in ids.iter().enumerate() {
+        for b in &ids[index + 1..] {
+            if !is_ancestor(nodes, *a, *b) && !is_ancestor(nodes, *b, *a) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Classify one person against one existing target node.
+pub fn classify_commander(
+    nodes: &[OperationNodeSummary],
+    target: i64,
+    person: i64,
+) -> CommanderRank {
+    let Some(target_node) = find(nodes, target) else {
+        return CommanderRank {
+            relation: CommanderRelation::Elsewhere,
+            branch: Some("the target is not in this operation".to_string()),
+            line: Vec::new(),
+        };
+    };
+    let existing = appointments(nodes, person);
+    if existing.is_empty() {
+        return CommanderRank {
+            relation: CommanderRelation::Free,
+            branch: None,
+            line: vec![target],
+        };
+    }
+
+    // A subordinate below the target must be the target's direct child. A grandchild is the
+    // contract's 400, so the picker refuses it before the call.
+    for id in &existing {
+        if is_descendant(nodes, target, *id)
+            && parent_of(nodes, *id).map(|parent| parent.id) != Some(target)
+        {
+            let name = find(nodes, *id)
+                .map(|node| node.name.clone())
+                .unwrap_or_default();
+            return CommanderRank {
+                relation: CommanderRelation::Elsewhere,
+                branch: Some(name),
+                line: existing,
+            };
+        }
+    }
+
+    let mut plus_target = existing.clone();
+    if !plus_target.contains(&target) {
+        plus_target.push(target);
+    }
+    if !one_vertical_line(nodes, &plus_target) {
+        let branch = existing
+            .iter()
+            .find(|id| {
+                **id != target
+                    && !is_ancestor(nodes, **id, target)
+                    && !is_descendant(nodes, target, **id)
+            })
+            .or_else(|| existing.first())
+            .and_then(|id| find(nodes, *id))
+            .map(|node| node.name.clone());
+        return CommanderRank {
+            relation: CommanderRelation::Elsewhere,
+            branch,
+            line: existing,
+        };
+    }
+
+    let mut top = target;
+    let mut bottom = target;
+    for id in &plus_target {
+        if depth(nodes, *id).unwrap_or(0) < depth(nodes, top).unwrap_or(0) {
+            top = *id;
+        }
+        if depth(nodes, *id).unwrap_or(0) > depth(nodes, bottom).unwrap_or(0) {
+            bottom = *id;
+        }
+    }
+    let line = if is_ancestor(nodes, top, bottom) || top == bottom {
+        path_ids(nodes, top, bottom)
+    } else {
+        vec![target_node.id]
+    };
+    CommanderRank {
+        relation: CommanderRelation::OnChain,
+        branch: None,
+        line,
+    }
+}
+
+/// Classify a person against a post that does not exist yet, under `parent`. The virtual post is
+/// inserted into a copy of the forest so the same line rule answers the add dialog.
+pub fn classify_new_post(
+    nodes: &[OperationNodeSummary],
+    parent: Option<i64>,
+    person: i64,
+) -> CommanderRank {
+    let mut with_new = nodes.to_vec();
+    let id = next_temp_id(&with_new);
+    if add_node(&mut with_new, parent, id, "New post".to_string(), None).is_err() {
+        return CommanderRank {
+            relation: CommanderRelation::Elsewhere,
+            branch: Some("the parent is not in this operation".to_string()),
+            line: Vec::new(),
+        };
+    }
+    classify_commander(&with_new, id, person)
+}
+
+/// Replace a post's commander. The picker never clears one.
+pub fn set_commander(
+    detail: &mut OperationDetail,
+    node: i64,
+    commander: (i64, String),
+) -> Result<(), String> {
+    let target = find_mut(&mut detail.nodes, node)
+        .ok_or_else(|| "The node is not in this operation.".to_string())?;
+    target.id_commander = Some(commander.0);
+    target.commander_name = Some(commander.1);
+    Ok(())
+}
+
+/// Every person who commands a node, in the wire's order.
+fn commander_ids(nodes: &[OperationNodeSummary]) -> Vec<i64> {
+    fn walk(nodes: &[OperationNodeSummary], out: &mut Vec<i64>) {
+        for node in nodes {
+            if let Some(id) = node.id_commander
+                && !out.contains(&id)
+            {
+                out.push(id);
+            }
+            walk(&node.children, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, &mut out);
+    out
+}
+
+/// The reason a move would split a commander's line, or `None`. Runs after the structural checks,
+/// on a copy of the forest with the move already applied.
+pub fn commander_move_reason(
+    nodes: &[OperationNodeSummary],
+    id: i64,
+    parent: Option<i64>,
+) -> Option<String> {
+    let mut after = nodes.to_vec();
+    let node = take_node(&mut after, id)?;
+    let mut moved = node;
+    moved.parent_id = parent;
+    match parent {
+        None => after.push(moved),
+        Some(parent) => find_mut(&mut after, parent)?.children.push(moved),
+    }
+
+    for person in commander_ids(&after) {
+        let held = appointments(&after, person);
+        if held.len() > 1 && !one_vertical_line(&after, &held) {
+            return Some("This move would split a commander's line.".to_string());
+        }
+        for holder in &after {
+            if holder.id_commander != Some(person) {
+                continue;
+            }
+            for subordinate in &held {
+                if is_descendant(&after, holder.id, *subordinate)
+                    && parent_of(&after, *subordinate).map(|parent| parent.id) != Some(holder.id)
+                {
+                    return Some("This move would put a commander above a grandchild.".to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// A mutable node at any depth.
 pub fn find_mut(nodes: &mut [OperationNodeSummary], id: i64) -> Option<&mut OperationNodeSummary> {
     for node in nodes {
@@ -775,7 +1030,7 @@ pub fn reparent_reason(nodes: &[OperationNodeSummary], id: i64, parent: i64) -> 
             "The parent ranks {parent_rank}; it must rank above {node_rank}."
         ));
     }
-    None
+    commander_move_reason(nodes, id, Some(parent))
 }
 
 /// Move a node under a parent. The server still owns the commander-chain rule; this pre-check
@@ -805,7 +1060,7 @@ pub fn lift_reason(nodes: &[OperationNodeSummary], id: i64) -> Option<String> {
     if parent_of(nodes, id).is_none() && node.parent_id.is_none() {
         Some("The node is already a root.".to_string())
     } else {
-        None
+        commander_move_reason(nodes, id, None)
     }
 }
 

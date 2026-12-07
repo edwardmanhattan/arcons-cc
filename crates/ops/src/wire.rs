@@ -139,6 +139,14 @@ pub struct PatchNode {
     pub note: Option<String>,
 }
 
+/// `PATCH /operations/{id}/nodes/{node_id}` with the commander alone. The contract's prose gives the
+/// commander its own route but its body carries `id_commander`; ticket 5 sends the body key. There is
+/// no clear: this type cannot spell `null`.
+#[derive(Debug, Clone, Serialize)]
+pub struct NodeCommander {
+    pub id_commander: i64,
+}
+
 /// `PUT /operations/{id}/nodes/{node_id}/parent`.
 #[derive(Debug, Clone, Serialize)]
 pub struct NodeParent {

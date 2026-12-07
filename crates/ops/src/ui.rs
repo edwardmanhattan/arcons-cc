@@ -90,13 +90,9 @@ pub struct AddForm {
     pub parent_name: String,
     pub name: TextEdit,
     pub commander: Option<i64>,
-    pub users: Vec<UserSummary>,
-    pub search: TextEdit,
-    pub user_open: bool,
-    pub loading: bool,
+    pub commander_name: Option<String>,
     pub error: Option<String>,
     pub fields: BTreeMap<String, String>,
-    inbox: Option<Receiver<Result<Vec<UserSummary>, String>>>,
 }
 
 impl AddForm {
@@ -107,44 +103,48 @@ impl AddForm {
             parent_name,
             name: TextEdit::default(),
             commander: None,
-            users: Vec::new(),
+            commander_name: None,
+            error: None,
+            fields: BTreeMap::new(),
+        }
+    }
+}
+
+/// What a commander picker is appointing to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommanderTarget {
+    /// Replace the commander of an existing post.
+    Node(i64),
+    /// Choose the commander for a post the add dialog is about to create.
+    NewPost { parent: Option<i64> },
+}
+
+/// The commander dialog: a search, the candidates and their relationship to the target.
+pub struct CommanderPicker {
+    pub target: CommanderTarget,
+    pub target_name: String,
+    pub search: TextEdit,
+    pub users: Vec<UserSummary>,
+    pub selected: Option<i64>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub fields: BTreeMap<String, String>,
+    inbox: Option<Receiver<Result<Vec<UserSummary>, String>>>,
+}
+
+impl CommanderPicker {
+    pub fn new(target: CommanderTarget, target_name: String) -> Self {
+        Self {
+            target,
+            target_name,
             search: TextEdit::default(),
-            user_open: false,
+            users: Vec::new(),
+            selected: None,
             loading: false,
             error: None,
             fields: BTreeMap::new(),
             inbox: None,
         }
-    }
-
-    /// The commander select's labels, unique even when two people share a name.
-    pub fn commander_labels(&self) -> Vec<String> {
-        self.users
-            .iter()
-            .map(|user| {
-                let rank = user.pangkat.as_deref().unwrap_or("");
-                let post = user.jabatan.as_deref().unwrap_or("");
-                let extra = [rank, post]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                if extra.is_empty() {
-                    format!("{} · #{}", user.name, user.id)
-                } else {
-                    format!("{} · {extra} · #{}", user.name, user.id)
-                }
-            })
-            .collect()
-    }
-
-    /// The label the select shows for the chosen commander.
-    pub fn commander_label(&self) -> Option<String> {
-        let id = self.commander?;
-        self.users
-            .iter()
-            .position(|user| user.id == id)
-            .map(|index| self.commander_labels()[index].clone())
     }
 }
 
@@ -191,6 +191,7 @@ pub struct DropHover {
 enum WriteOrigin {
     Add,
     Edit,
+    Commander,
     Canvas,
 }
 
@@ -214,6 +215,11 @@ enum WriteRequest {
         operation: i64,
         node: i64,
         body: PatchNode,
+    },
+    Commander {
+        operation: i64,
+        node: i64,
+        commander: i64,
     },
     Delete {
         operation: i64,
@@ -252,6 +258,11 @@ impl WriteRequest {
                 node,
                 body,
             } => client.patch_node(operation, node, &body),
+            WriteRequest::Commander {
+                operation,
+                node,
+                commander,
+            } => client.set_commander(operation, node, commander),
             WriteRequest::Delete { operation, node } => client.delete_node(operation, node),
             WriteRequest::Reparent {
                 operation,
@@ -375,6 +386,12 @@ pub struct State {
     /// The add and edit dialogs; at most one is open.
     pub add: Option<AddForm>,
     pub edit: Option<EditForm>,
+    /// The commander picker over the editor.
+    pub picker: Option<CommanderPicker>,
+    /// The picker's movable offset; the scene shifts it right so the lit line is visible.
+    pub picker_offset: [f32; 2],
+    /// The line the selected candidate lights through the tree.
+    pub commander_line: Vec<i64>,
     /// The force row whose menu is open.
     pub remove_menu: Option<i64>,
     /// What the pointer is over while a typed payload is in flight.
@@ -415,6 +432,9 @@ impl State {
             chain_size: [900.0, 600.0],
             add: None,
             edit: None,
+            picker: None,
+            picker_offset: [0.0, 0.0],
+            commander_line: Vec::new(),
             remove_menu: None,
             drop: None,
             write_error: None,
@@ -453,6 +473,13 @@ impl State {
             self.chain = Chain::Reading;
             self.chain_zoom = ZoomPan::new();
         }
+        self.add = None;
+        self.edit = None;
+        self.picker = None;
+        self.picker_offset = [0.0, 0.0];
+        self.commander_line.clear();
+        self.remove_menu = None;
+        self.drop = None;
     }
 
     /// Ask for the detail again after a failed read.
@@ -491,24 +518,35 @@ impl State {
         self.add = Some(AddForm::new(kind, parent, parent_name));
         self.edit = None;
         self.write_error = None;
-        if kind == NodeFormKind::Post {
-            self.start_user_search("");
-        }
     }
 
     pub fn close_add(&mut self) {
         self.add = None;
     }
 
-    /// Fetch the people the commander select offers, off the UI thread.
+    /// Open the commander picker for an existing post or for the post the add dialog is making.
+    pub fn open_commander(&mut self, target: CommanderTarget, target_name: String) {
+        self.picker = Some(CommanderPicker::new(target, target_name));
+        self.picker_offset = [0.0, 0.0];
+        self.commander_line.clear();
+        self.write_error = None;
+        self.start_user_search("");
+    }
+
+    pub fn close_commander(&mut self) {
+        self.picker = None;
+        self.commander_line.clear();
+    }
+
+    /// Fetch people for the commander picker, off the UI thread.
     fn start_user_search(&mut self, query: &str) {
-        let Some(form) = &mut self.add else {
+        let Some(picker) = &mut self.picker else {
             return;
         };
-        form.loading = true;
-        form.error = None;
+        picker.loading = true;
+        picker.error = None;
         let (tx, rx) = mpsc::channel();
-        form.inbox = Some(rx);
+        picker.inbox = Some(rx);
         let query = query.to_string();
         std::thread::spawn(move || {
             let result = crate::http::Client::connect()
@@ -519,65 +557,154 @@ impl State {
     }
 
     pub fn search_users(&mut self) {
-        let Some(form) = &self.add else {
+        let Some(picker) = &self.picker else {
             return;
         };
-        let query = form.search.text.clone();
+        let query = picker.search.text.clone();
         self.start_user_search(&query);
     }
 
-    pub fn choose_commander(&mut self, label: &str) {
-        let Some(form) = &mut self.add else {
-            return;
+    /// The current search's people with the rank the picker shows for each.
+    pub fn picker_candidates(&self) -> Vec<(UserSummary, editor::CommanderRank)> {
+        let Some(picker) = &self.picker else {
+            return Vec::new();
         };
-        let labels = form.commander_labels();
-        form.commander = labels
+        picker
+            .users
             .iter()
-            .position(|candidate| candidate == label)
-            .map(|index| form.users[index].id);
-        form.user_open = false;
-        form.fields.remove("id_commander");
+            .filter_map(|user| {
+                self.commander_rank(user.id)
+                    .map(|rank| (user.clone(), rank))
+            })
+            .collect()
     }
 
-    /// Has the commander search answered?
+    /// The picker's answer for one person, against its target.
+    pub fn commander_rank(&self, person: i64) -> Option<editor::CommanderRank> {
+        let editor = self.editor()?;
+        let picker = self.picker.as_ref()?;
+        Some(match picker.target {
+            CommanderTarget::Node(node) => {
+                editor::classify_commander(&editor.detail.nodes, node, person)
+            }
+            CommanderTarget::NewPost { parent } => {
+                editor::classify_new_post(&editor.detail.nodes, parent, person)
+            }
+        })
+    }
+
+    /// Preview a candidate: the tree lights the person's line and the target on it.
+    pub fn preview_commander(&mut self, person: i64) {
+        let Some(rank) = self.commander_rank(person) else {
+            return;
+        };
+        if rank.relation == editor::CommanderRelation::Elsewhere {
+            return;
+        }
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        picker.selected = Some(person);
+        self.commander_line = rank.line;
+    }
+
+    /// Has the picker's search answered?
     fn users_answered(&mut self) -> bool {
-        let Some(form) = &mut self.add else {
+        let Some(picker) = &mut self.picker else {
             return false;
         };
-        let Some(inbox) = &form.inbox else {
+        let Some(inbox) = &picker.inbox else {
             return false;
         };
         match inbox.try_recv() {
             Ok(Ok(users)) => {
-                form.users = users;
-                form.loading = false;
-                form.error = None;
-                form.inbox = None;
-                if form
-                    .commander
-                    .is_some_and(|id| !form.users.iter().any(|user| user.id == id))
+                picker.users = users;
+                picker.loading = false;
+                picker.error = None;
+                picker.inbox = None;
+                if picker
+                    .selected
+                    .is_some_and(|id| !picker.users.iter().any(|user| user.id == id))
                 {
-                    form.commander = None;
+                    picker.selected = None;
+                    self.commander_line.clear();
                 }
                 true
             }
             Ok(Err(message)) => {
-                form.loading = false;
-                form.error = Some(message);
-                form.inbox = None;
+                picker.loading = false;
+                picker.error = Some(message);
+                picker.inbox = None;
                 true
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
-                form.loading = false;
-                form.error = Some("the user search ended without an answer".to_string());
-                form.inbox = None;
+                picker.loading = false;
+                picker.error = Some("the user search ended without an answer".to_string());
+                picker.inbox = None;
                 true
             }
         }
     }
 
-    /// Add the node the dialog describes. A post must name a commander; a slot must not.
+    /// Appoint the selected candidate. For the add dialog, this only fills its commander; the
+    /// create call happens when the operator presses Add.
+    pub fn appoint_selected(&mut self) {
+        if self.pending_write.is_some() {
+            return;
+        }
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        let Some(person) = picker.selected else {
+            return;
+        };
+        let Some(user) = picker.users.iter().find(|user| user.id == person).cloned() else {
+            return;
+        };
+        if self
+            .commander_rank(person)
+            .is_some_and(|rank| rank.relation == editor::CommanderRelation::Elsewhere)
+        {
+            return;
+        }
+        match picker.target {
+            CommanderTarget::NewPost { .. } => {
+                if let Some(form) = &mut self.add {
+                    form.commander = Some(user.id);
+                    form.commander_name = Some(user.name);
+                    form.fields.remove("id_commander");
+                }
+                self.close_commander();
+            }
+            CommanderTarget::Node(node) => {
+                let Some(editor) = self.editor() else {
+                    return;
+                };
+                let operation = editor.detail.id;
+                if let Some(picker) = &mut self.picker {
+                    picker.error = None;
+                    picker.fields.clear();
+                }
+                self.start_write(
+                    WriteRequest::Commander {
+                        operation,
+                        node,
+                        commander: user.id,
+                    },
+                    WriteOrigin::Commander,
+                    None,
+                    move |editor| {
+                        let _ =
+                            editor::set_commander(&mut editor.detail, node, (user.id, user.name));
+                        editor.selected = Some(node);
+                    },
+                );
+            }
+        }
+    }
+
+    /// Add the node the dialog describes. A post must name a commander; a slot must not.    /// Add the node the dialog describes. A post must name a commander; a slot must not.
     pub fn submit_add(&mut self) {
         if self.pending_write.is_some() {
             return;
@@ -594,7 +721,9 @@ impl State {
             self.add = Some(form);
             return;
         }
-        if form.kind == NodeFormKind::Post && form.commander.is_none() {
+        if form.kind == NodeFormKind::Post
+            && (form.commander.is_none() || form.commander_name.is_none())
+        {
             form.fields.insert(
                 "id_commander".to_string(),
                 "A post needs a commander.".to_string(),
@@ -608,12 +737,7 @@ impl State {
         };
         let operation = editor.detail.id;
         let temp = editor::next_temp_id(&editor.detail.nodes);
-        let commander = form.commander.and_then(|id| {
-            form.users
-                .iter()
-                .find(|user| user.id == id)
-                .map(|user| (user.id, user.name.clone()))
-        });
+        let commander = form.commander.zip(form.commander_name.clone());
         let parent = form.parent;
         let body = CreateNode {
             name: name.clone(),
@@ -848,6 +972,10 @@ impl State {
                         }
                         self.add = None;
                         self.edit = None;
+                        if pending.origin == WriteOrigin::Commander {
+                            self.picker = None;
+                            self.commander_line.clear();
+                        }
                     }
                 }
                 self.write_error = None;
@@ -879,6 +1007,12 @@ impl State {
                             if let Some(form) = &mut self.edit {
                                 form.error = Some(error.message.clone());
                                 form.fields = error.fields.clone();
+                            }
+                        }
+                        WriteOrigin::Commander => {
+                            if let Some(picker) = &mut self.picker {
+                                picker.error = Some(error.message.clone());
+                                picker.fields = error.fields.clone();
                             }
                         }
                         WriteOrigin::Canvas => {}
@@ -1085,9 +1219,15 @@ impl State {
         self.form.start_create(&types);
     }
 
-    /// Back to the register.
+    /// Back to the register. A dialog over the operation closes with it.
     pub fn back(&mut self) {
         self.screen = Screen::Register;
+        self.add = None;
+        self.edit = None;
+        self.picker = None;
+        self.commander_line.clear();
+        self.remove_menu = None;
+        self.drop = None;
     }
 
     /// Start the register read on a worker. A failed connect is an answer, not a panic.
@@ -1984,6 +2124,9 @@ fn detail(state: &State, id: i64) -> El {
     if state.edit.is_some() {
         edit_dialog(state, k, &mut layer);
     }
+    if state.picker.is_some() {
+        commander_dialog(state, k, &mut layer);
+    }
     root(base, layer)
 }
 
@@ -2133,6 +2276,7 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
     let cards = editor::cards(&editor.detail.nodes);
     let selected = editor.selected;
     let hover = state.drop.clone();
+    let commander_line = state.commander_line.clone();
     let note = format!(
         "{} roots · {} nodes",
         editor::count_roots(&editor.detail.nodes),
@@ -2154,6 +2298,7 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
                 &content_cards,
                 selected,
                 hover.as_ref(),
+                &commander_line,
                 scale,
                 style,
             )
@@ -2396,6 +2541,20 @@ fn inspector_pane(state: &State, editor: &Editor, k: &Kit) -> El {
                         .build(k),
                 )
                 .child(
+                    Button::new("Commander…")
+                        .variant(ButtonVariant::GhostMuted)
+                        .disabled(state.pending_write.is_some() || kind != Kind::Post)
+                        .help("Appoint a commander on the same vertical line")
+                        .on_press(|s: &mut State| {
+                            if let Some(node) = s.editor().and_then(Editor::selected_node) {
+                                let id = node.id;
+                                let name = node.name.clone();
+                                s.open_commander(CommanderTarget::Node(id), name);
+                            }
+                        })
+                        .build(k),
+                )
+                .child(
                     Button::new("Lift")
                         .variant(ButtonVariant::GhostMuted)
                         .disabled(
@@ -2529,12 +2688,14 @@ fn chain_content(
     cards: &std::collections::HashMap<i64, NodeCard>,
     selected: Option<i64>,
     hover: Option<&DropHover>,
+    commander_line: &[i64],
     scale: f32,
     style: ChainStyle,
 ) -> El {
     let mut content = el();
     for link in &tree.links {
-        content = content.child(chain_link(link, style.palette));
+        let lit = commander_line.contains(&link.from) && commander_line.contains(&link.to);
+        content = content.child(chain_link(link, lit, style.palette));
     }
     for placed in &tree.nodes {
         let Some(card) = cards.get(&placed.id) else {
@@ -2545,6 +2706,7 @@ fn chain_content(
             placed,
             selected == Some(card.id),
             hover.filter(|drop| drop.target == DropTarget::Node(card.id)),
+            commander_line.contains(&card.id),
             scale,
             style,
         ));
@@ -2553,7 +2715,7 @@ fn chain_content(
 }
 
 /// One connector, as a shape in the tree's own points.
-fn chain_link(link: &editor::Link, palette: Palette) -> El {
+fn chain_link(link: &editor::Link, lit: bool, palette: Palette) -> El {
     let (mut left, mut top) = (f32::MAX, f32::MAX);
     let (mut right, mut bottom) = (f32::MIN, f32::MIN);
     for [x, y] in &link.points {
@@ -2569,10 +2731,19 @@ fn chain_link(link: &editor::Link, palette: Palette) -> El {
         .iter()
         .map(|[x, y]| [x - left, y - top])
         .collect();
-    let shape =
-        Shape::new()
-            .view_box(w, h)
-            .stroke(points, tokens::TREE_LINK_W, palette.border_strong);
+    let shape = Shape::new().view_box(w, h).stroke(
+        points,
+        if lit {
+            tokens::TREE_LINK_W * 2.0
+        } else {
+            tokens::TREE_LINK_W
+        },
+        if lit {
+            palette.bg_accent
+        } else {
+            palette.border_strong
+        },
+    );
     el().key(format!("chain-link-{}-{}", link.from, link.to))
         .absolute(left, top)
         .size(w, h)
@@ -2586,6 +2757,7 @@ fn chain_card(
     placed: &editor::Placed,
     selected: bool,
     hover: Option<&DropHover>,
+    in_line: bool,
     scale: f32,
     style: ChainStyle,
 ) -> El {
@@ -2620,6 +2792,11 @@ fn chain_card(
             tokens::OPS_SELECT_RING,
             palette.border_focus,
         );
+    }
+    if in_line {
+        body = body
+            .border(tokens::OPS_SELECT_RING, palette.bg_accent)
+            .outline(0.0, 0.0, palette.bg_accent);
     }
     if let Some(hover) = hover {
         body = body.outline(
@@ -2750,6 +2927,192 @@ fn failed_chain(k: &Kit, message: &str) -> El {
     )
 }
 
+/// The commander picker. Every candidate says whether they are free, already on this chain, or
+/// command another branch; selecting a free/on-chain candidate lights their line through the tree.
+/// An `elsewhere` candidate is disabled, and no path here can send a clear.
+fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(picker) = &state.picker else {
+        return;
+    };
+    let pending = state.pending_write.is_some();
+    let search = row()
+        .w_full()
+        .items_end()
+        .gap(tokens::CARD_GAP)
+        .child(
+            TextInput::new(&picker.search)
+                .label("Search people")
+                .placeholder("Search people")
+                .width(Some(tokens::OPS_SEARCH_W))
+                .on_edit(|s: &mut State| {
+                    &mut s.picker.as_mut().expect("the commander picker").search
+                })
+                .build(k),
+        )
+        .child(
+            Button::new("Search")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut State| s.search_users())
+                .build(k),
+        );
+
+    let mut list = col()
+        .w_full()
+        .h(tokens::OPS_PICKER_LIST_H)
+        .gap(tokens::CARD_GAP)
+        .scroll(ScrollSpec::default())
+        .focusable(true)
+        .role("list")
+        .label("Commander candidates");
+    for user in &picker.users {
+        let Some(rank) = state.commander_rank(user.id) else {
+            continue;
+        };
+        let elsewhere = rank.relation == editor::CommanderRelation::Elsewhere;
+        let selected = picker.selected == Some(user.id);
+        let id = user.id;
+        let meta = [user.pangkat.clone(), user.nrp.clone(), user.jabatan.clone()]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let relation = match rank.relation {
+            editor::CommanderRelation::Free => "Free · appointable anywhere".to_string(),
+            editor::CommanderRelation::OnChain => {
+                "On this chain · keeps one vertical line".to_string()
+            }
+            editor::CommanderRelation::Elsewhere => format!(
+                "Commands {} · not on this chain",
+                rank.branch.as_deref().unwrap_or("another branch")
+            ),
+        };
+        let mut row = col()
+            .w_full()
+            .gap(tokens::OPS_LINE_GAP)
+            .padding(tokens::GAP)
+            .radius(k.radius.sm)
+            .fill(if selected { k.c.layer_03 } else { k.c.layer_02 })
+            .border(
+                tokens::HAIRLINE,
+                if selected {
+                    k.c.border_focus
+                } else {
+                    k.c.border_base
+                },
+            )
+            .role("button")
+            .label(format!("{}, {relation}", user.name))
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(tokens::CARD_GAP)
+                    .child(
+                        text(user.name.clone())
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .grow(1.0)
+                            .truncate(),
+                    )
+                    .child(text(meta).font(k.ty.caption()).color(k.c.text_muted)),
+            )
+            .child(text(relation).font(k.ty.caption()).color(if elsewhere {
+                k.c.danger.fg
+            } else if rank.relation == editor::CommanderRelation::OnChain {
+                k.c.success.fg
+            } else {
+                k.c.text_muted
+            }));
+        if elsewhere {
+            row = row.layer_opacity(0.5);
+        } else {
+            row = row
+                .focusable(true)
+                .on_press(move |s: &mut State| s.preview_commander(id));
+        }
+        list = list.child(row);
+    }
+
+    let selected_ok = picker.selected.is_some_and(|id| {
+        state
+            .commander_rank(id)
+            .is_some_and(|rank| rank.relation != editor::CommanderRelation::Elsewhere)
+    });
+    let mut body = col()
+        .w_full()
+        .gap(tokens::OPS_GAP)
+        .child(
+            text(format!("Appoint {}", picker.target_name))
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+        .child(search)
+        .child(list);
+    if picker.loading && picker.users.is_empty() {
+        body = body.child(
+            text("Loading people…")
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        );
+    }
+    body = body.child(
+        text(
+            "A post always names a commander. To make it a hull slot, delete the post and add a slot.",
+        )
+        .font(k.ty.caption())
+        .color(k.c.text_faint),
+    );
+    if let Some(error) = &picker.error {
+        body = body.child(
+            text(error.clone())
+                .font(k.ty.caption())
+                .color(k.c.danger.fg),
+        );
+    }
+    if let Some(reason) = picker.fields.get("id_commander") {
+        body = body.child(
+            text(format!("id_commander: {reason}"))
+                .font(k.ty.caption())
+                .color(k.c.danger.fg),
+        );
+    }
+
+    let (verb, variant) = match picker.target {
+        CommanderTarget::NewPost { .. } => ("Choose", ButtonVariant::Neutral),
+        CommanderTarget::Node(_) => ("Appoint", ButtonVariant::Contrast),
+    };
+    let footer = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .child(spacer())
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.close_commander())
+                .build(k),
+        )
+        .child(
+            Button::new(verb)
+                .variant(variant)
+                .disabled(pending || !selected_ok)
+                .on_press(|s: &mut State| s.appoint_selected())
+                .build(k),
+        );
+    Dialog::new("commander-picker", "Commander")
+        .open(true)
+        .width(tokens::OPS_PICKER_W)
+        .fit()
+        .movable(state.picker_offset, |s: &mut State, at| {
+            s.picker_offset = at
+        })
+        .on_close(|s: &mut State| s.close_commander())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+}
+
 /// A refused write, in the operator's words. The field sentences are the point: a 400 that named
 /// `name` is not a page sentence with the field lost.
 fn refusal_banner(state: &State, error: &WriteError) -> El {
@@ -2789,8 +3152,8 @@ fn refusal_banner(state: &State, error: &WriteError) -> El {
     banner
 }
 
-/// The add dialog. A post's commander select is a plain person list in this ticket; the rangkap
-/// picker is ticket 5.
+/// The add dialog. A post's commander comes from the same picker the editor uses, so the rangkap
+/// line is visible before the post exists.
 fn add_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(form) = &state.add else {
         return;
@@ -2817,54 +3180,50 @@ fn add_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
         )
         .child(shell(k, form.fields.get("name"), name));
 
-    let mut menus = Vec::new();
     if form.kind == NodeFormKind::Post {
-        let search = row()
-            .w_full()
-            .items_end()
-            .gap(tokens::CARD_GAP)
-            .child(
-                TextInput::new(&form.search)
-                    .label("Commander search")
-                    .placeholder("Search people")
-                    .width(Some(tokens::OPS_SEARCH_W))
-                    .on_edit(|s: &mut State| &mut s.add.as_mut().expect("the add dialog").search)
-                    .build(k),
-            )
-            .child(
-                Button::new("Search")
-                    .variant(ButtonVariant::Neutral)
-                    .on_press(|s: &mut State| s.search_users())
-                    .build(k),
-            );
-        let labels = form.commander_labels();
-        let current = form.commander_label();
-        let select = Select::new("commander", &labels)
-            .label("Commander")
-            .width(tokens::OPS_SEARCH_W)
-            .current(current.as_deref())
-            .placeholder(if form.loading {
-                "Loading people…"
-            } else {
-                "Choose a commander"
-            })
-            .open(form.user_open)
-            .disabled(form.loading || labels.is_empty())
-            .on_toggle(|s: &mut State| {
-                if let Some(form) = &mut s.add {
-                    form.user_open = !form.user_open;
-                }
-            })
-            .on_close(|s: &mut State| {
-                if let Some(form) = &mut s.add {
-                    form.user_open = false;
-                }
-            })
-            .on_choose(|s: &mut State, label: &str, _tx| s.choose_commander(label))
-            .build(k, &mut menus);
-        body = body
-            .child(search)
-            .child(shell(k, form.fields.get("id_commander"), select));
+        let chosen = form
+            .commander_name
+            .clone()
+            .unwrap_or_else(|| "No commander chosen".to_string());
+        let choose = Button::new(if form.commander.is_some() {
+            "Change commander…"
+        } else {
+            "Choose commander…"
+        })
+        .variant(ButtonVariant::Neutral)
+        .on_press(|s: &mut State| {
+            let Some(form) = &s.add else {
+                return;
+            };
+            let parent = form.parent;
+            let name = format!("New post under {}", form.parent_name);
+            s.open_commander(CommanderTarget::NewPost { parent }, name);
+        })
+        .build(k);
+        body = body.child(
+            col()
+                .w_full()
+                .gap(tokens::OPS_LINE_GAP)
+                .child(text("Commander").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(tokens::CARD_GAP)
+                        .child(
+                            text(chosen)
+                                .font(k.ty.ui)
+                                .color(if form.commander.is_some() {
+                                    k.c.text_base
+                                } else {
+                                    k.c.text_muted
+                                })
+                                .grow(1.0),
+                        )
+                        .child(choose),
+                ),
+        );
+        body = body.child(shell(k, form.fields.get("id_commander"), spacer()));
         if let Some(error) = &form.error {
             body = body.child(
                 text(error.clone())
@@ -2900,8 +3259,6 @@ fn add_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(body)
         .footer(footer)
         .build(k, layer);
-    // The select's menu must draw above the dialog; build it after the dialog's surface.
-    layer.extend(menus);
 }
 
 /// The edit dialog: name, icon and note, the three keys this ticket's PATCH owns.
