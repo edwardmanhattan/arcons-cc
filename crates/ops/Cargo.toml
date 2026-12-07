@@ -16,7 +16,7 @@ serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The ops client's read path (#348): blocking, on a worker, with the system's own TLS roots. Already
 # in the graph for the desk's write path.
-reqwest = { version = "0.13", features = ["blocking", "json", "rustls", "webpki-roots"], default-features = false }
+reqwest = { version = "0.13", features = ["blocking", "json", "query", "rustls", "webpki-roots"], default-features = false }
 # The renderer, pinned by rev in `[workspace.dependencies]`, like the wall's and the desk's.
 rune = { workspace = true }
 # The components the register and later the editor use. The kit is already a workspace dependency.

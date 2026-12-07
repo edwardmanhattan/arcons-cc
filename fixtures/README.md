@@ -270,6 +270,11 @@ them from the wire without changing a type; the shapes are the contract's.
 | `operation-types.json` | `GET /operation-types` — seven seeded joint types; the create form's lookup |
 | `helpers.json` | `GET /helpers` — the service branches the register's branch labels use |
 
+`golden/ops/chain-edited.png` is the editor after a placement and a re-parent: `KRI Z` fills the
+empty root slot and `KRI X` moves from `Gugus 1` to `Gugus 2`, using the same model functions the
+write path applies optimistically. The detail is still `operation-1.json`; nothing in the scene is a
+request.
+
 `golden/ops/<scene>.png` is compared the same way as the wall's: through
 `arcons_cc::verify::compare`, with the ops scene's bounds, and only by a human running
 `scripts/capture-ops.sh --update-goldens`.

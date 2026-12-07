@@ -1,8 +1,8 @@
 //! The operations wire, as the contract describes it.
 //!
 //! The source is `docs/minos-backend-postman.json` (the `operations` and `operation-types` folders);
-//! the pinned OpenAPI does not carry them yet. The fields here are the ones the register reads, and
-//! absent optional fields are `Option`, never defaults — a missing `time_end` is a window still being
+//! the pinned OpenAPI does not carry them yet. The fields here are the ones the register and the
+//! editor read and write, and absent optional fields are `Option`, never defaults — a missing `time_end` is a window still being
 //! planned, not the epoch, and a missing `id_service_branch` is a joint operation, not a branch zero.
 
 use std::collections::HashMap;
@@ -84,6 +84,12 @@ pub struct OperationNodeSummary {
     pub parent_id: Option<i64>,
     pub name: String,
     #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub id_unit_hierarchy: Option<i64>,
+    #[serde(default)]
     pub position_title: Option<String>,
     #[serde(default)]
     pub echelon_name: Option<String>,
@@ -101,6 +107,68 @@ pub struct OperationNodeSummary {
     pub commander_name: Option<String>,
     #[serde(default)]
     pub children: Vec<OperationNodeSummary>,
+}
+
+/// `POST /operations/{id}/nodes` — the keys a new node sets. A post sends `id_commander`; a hull
+/// slot omits it; a root omits `parent_id`. `skip_serializing_if` keeps an unset key **absent**,
+/// because an explicit `null` is a different statement.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CreateNode {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_unit_hierarchy: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_commander: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// `PATCH /operations/{id}/nodes/{node_id}` — this ticket sends name, icon and note, never a
+/// commander. The commander has its own route, which ticket 5 owns.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PatchNode {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// `PUT /operations/{id}/nodes/{node_id}/parent`.
+#[derive(Debug, Clone, Serialize)]
+pub struct NodeParent {
+    pub parent_id: i64,
+}
+
+/// `PUT /operations/{id}/nodes/{node_id}/unit`.
+#[derive(Debug, Clone, Serialize)]
+pub struct NodeUnit {
+    pub id_unit: i64,
+}
+
+/// `POST`/`DELETE /operations/{id}/units`.
+#[derive(Debug, Clone, Serialize)]
+pub struct RosterUnits {
+    pub units: Vec<i64>,
+}
+
+/// `GET /users` — the people a commander select offers. Only the fields the select reads are
+/// modelled; the contract sends a full account and unknown keys are ignored.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UserSummary {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub pangkat: Option<String>,
+    #[serde(default)]
+    pub jabatan: Option<String>,
+    #[serde(default)]
+    pub nrp: Option<String>,
 }
 
 /// `GET /operation-types` — the seven seeded joint types. A lookup, so the client does not hardcode

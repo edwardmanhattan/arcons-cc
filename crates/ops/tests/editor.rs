@@ -290,8 +290,9 @@ fn opening_the_same_operation_keeps_its_detail_and_another_starts_a_read() {
 
 #[test]
 fn the_editor_scene_selects_the_filled_hull_slot() {
-    assert_eq!(scene::SCENES.len(), 3);
+    assert_eq!(scene::SCENES.len(), 4);
     assert_eq!(scene::SCENES[2].0, "editor");
+    assert_eq!(scene::SCENES[3].0, "chain-edited");
     let state = scene::state_for("editor").expect("the editor scene");
     assert_eq!(state.screen, Screen::Operation(1));
     assert!(state.booted, "a capture must not start a network thread");

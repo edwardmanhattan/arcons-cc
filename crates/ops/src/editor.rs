@@ -92,7 +92,7 @@ pub fn echelon_line(node: &OperationNodeSummary) -> Option<String> {
 pub fn hull_line(node: &OperationNodeSummary) -> Option<String> {
     node.id_unit?;
     match (&node.unit_name, &node.hull_number) {
-        (Some(unit), Some(hull)) if unit == &node.name => Some(format!("Hull {hull}")),
+        (Some(unit), Some(hull)) if unit == card_name(node) => Some(format!("Hull {hull}")),
         (Some(unit), Some(hull)) => Some(format!("{unit} · Hull {hull}")),
         (Some(unit), None) => Some(unit.clone()),
         (None, Some(hull)) => Some(format!("Hull {hull}")),
@@ -389,6 +389,23 @@ pub fn find(nodes: &[OperationNodeSummary], id: i64) -> Option<&OperationNodeSum
     None
 }
 
+/// The first node with this name, at any depth. Used after an add so the server's new id is
+/// selected even though the optimistic node had a local one.
+pub fn find_by_name<'a>(
+    nodes: &'a [OperationNodeSummary],
+    name: &str,
+) -> Option<&'a OperationNodeSummary> {
+    for node in nodes {
+        if node.name == name {
+            return Some(node);
+        }
+        if let Some(found) = find_by_name(&node.children, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// The parent of a node, if it is not a root.
 pub fn parent_of(nodes: &[OperationNodeSummary], id: i64) -> Option<&OperationNodeSummary> {
     for node in nodes {
@@ -584,6 +601,15 @@ impl Editor {
         self.selected = selected;
     }
 
+    /// Put back the operation a failed write replaced, keeping the selection it had. This is the
+    /// same rule a successful whole-operation answer uses: the node is an id, not an index.
+    pub fn restore(&mut self, previous: OperationDetail, selected: Option<i64>) {
+        self.detail = previous;
+        self.selected = selected
+            .filter(|id| find(&self.detail.nodes, *id).is_some())
+            .or_else(|| first_root(&self.detail.nodes));
+    }
+
     /// Select a node by id; false when the id is not in this forest.
     pub fn select(&mut self, id: i64) -> bool {
         if find(&self.detail.nodes, id).is_some() {
@@ -614,6 +640,306 @@ impl Editor {
     }
 }
 
+/// A mutable node at any depth.
+pub fn find_mut(nodes: &mut [OperationNodeSummary], id: i64) -> Option<&mut OperationNodeSummary> {
+    for node in nodes {
+        if node.id == id {
+            return Some(node);
+        }
+        if let Some(found) = find_mut(&mut node.children, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The first node that holds a hull, by unit id.
+pub fn find_unit(nodes: &[OperationNodeSummary], id_unit: i64) -> Option<&OperationNodeSummary> {
+    for node in nodes {
+        if node.id_unit == Some(id_unit) {
+            return Some(node);
+        }
+        if let Some(found) = find_unit(&node.children, id_unit) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Whether `id` is inside `ancestor`'s subtree (not counting the ancestor itself).
+pub fn is_descendant(nodes: &[OperationNodeSummary], ancestor: i64, id: i64) -> bool {
+    fn walk(nodes: &[OperationNodeSummary], id: i64) -> bool {
+        for node in nodes {
+            if node.id == id || walk(&node.children, id) {
+                return true;
+            }
+        }
+        false
+    }
+    find(nodes, ancestor).is_some_and(|node| walk(&node.children, id))
+}
+
+/// A fresh local id for an optimistic node, before the server names it.
+pub fn next_temp_id(nodes: &[OperationNodeSummary]) -> i64 {
+    fn lowest(nodes: &[OperationNodeSummary], at: i64) -> i64 {
+        nodes
+            .iter()
+            .fold(at, |at, node| lowest(&node.children, at.min(node.id)))
+    }
+    lowest(nodes, 0).min(0) - 1
+}
+
+/// Add a node under `parent`, or as a root when `parent` is absent. The caller has already
+/// checked that a post names a commander and that a slot does not.
+pub fn add_node(
+    nodes: &mut Vec<OperationNodeSummary>,
+    parent: Option<i64>,
+    id: i64,
+    name: String,
+    commander: Option<(i64, String)>,
+) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("A node needs a name.".to_string());
+    }
+    let node = OperationNodeSummary {
+        id,
+        parent_id: parent,
+        name,
+        icon: None,
+        note: None,
+        id_unit_hierarchy: None,
+        position_title: None,
+        echelon_name: None,
+        echelon_rank: None,
+        id_unit: None,
+        unit_name: None,
+        hull_number: None,
+        id_commander: commander.as_ref().map(|(id, _)| *id),
+        commander_name: commander.map(|(_, name)| name),
+        children: Vec::new(),
+    };
+    match parent {
+        None => nodes.push(node),
+        Some(parent) => {
+            let target = find_mut(nodes, parent)
+                .ok_or_else(|| "The parent is not in this operation.".to_string())?;
+            target.children.push(node);
+        }
+    }
+    Ok(())
+}
+
+/// The reason a node cannot be deleted, or `None` when it can.
+pub fn delete_reason(nodes: &[OperationNodeSummary], id: i64) -> Option<String> {
+    let Some(node) = find(nodes, id) else {
+        return Some("The node is not in this operation.".to_string());
+    };
+    if node.children.is_empty() {
+        None
+    } else {
+        Some("Remove or move its children first.".to_string())
+    }
+}
+
+/// Delete a leaf. A node with children is refused rather than silently orphaning them.
+pub fn delete_node(nodes: &mut Vec<OperationNodeSummary>, id: i64) -> Result<(), String> {
+    if let Some(reason) = delete_reason(nodes, id) {
+        return Err(reason);
+    }
+    take_node(nodes, id)
+        .map(|_| ())
+        .ok_or_else(|| "The node is not in this operation.".to_string())
+}
+
+/// The reason a node cannot move under `parent`.
+pub fn reparent_reason(nodes: &[OperationNodeSummary], id: i64, parent: i64) -> Option<String> {
+    if id == parent {
+        return Some("A node cannot be its own parent.".to_string());
+    }
+    let Some(node) = find(nodes, id) else {
+        return Some("The node is not in this operation.".to_string());
+    };
+    let Some(target) = find(nodes, parent) else {
+        return Some("The parent is not in this operation.".to_string());
+    };
+    if is_descendant(nodes, id, parent) {
+        return Some("A node cannot move under one of its own children.".to_string());
+    }
+    if node.parent_id == Some(parent) {
+        return Some("The node is already under that parent.".to_string());
+    }
+    if let (Some(parent_rank), Some(node_rank)) = (target.echelon_rank, node.echelon_rank)
+        && parent_rank <= node_rank
+    {
+        return Some(format!(
+            "The parent ranks {parent_rank}; it must rank above {node_rank}."
+        ));
+    }
+    None
+}
+
+/// Move a node under a parent. The server still owns the commander-chain rule; this pre-check
+/// answers only what the loaded tree knows (self, descendant, rank).
+pub fn reparent_node(
+    nodes: &mut Vec<OperationNodeSummary>,
+    id: i64,
+    parent: i64,
+) -> Result<(), String> {
+    if let Some(reason) = reparent_reason(nodes, id, parent) {
+        return Err(reason);
+    }
+    let mut node =
+        take_node(nodes, id).ok_or_else(|| "The node is not in this operation.".to_string())?;
+    node.parent_id = Some(parent);
+    let target = find_mut(nodes, parent)
+        .ok_or_else(|| "The parent is not in this operation.".to_string())?;
+    target.children.push(node);
+    Ok(())
+}
+
+/// The reason a node cannot be lifted to a root.
+pub fn lift_reason(nodes: &[OperationNodeSummary], id: i64) -> Option<String> {
+    let Some(node) = find(nodes, id) else {
+        return Some("The node is not in this operation.".to_string());
+    };
+    if parent_of(nodes, id).is_none() && node.parent_id.is_none() {
+        Some("The node is already a root.".to_string())
+    } else {
+        None
+    }
+}
+
+/// Lift a node to the top level.
+pub fn lift_node(nodes: &mut Vec<OperationNodeSummary>, id: i64) -> Result<(), String> {
+    if let Some(reason) = lift_reason(nodes, id) {
+        return Err(reason);
+    }
+    let mut node =
+        take_node(nodes, id).ok_or_else(|| "The node is not in this operation.".to_string())?;
+    node.parent_id = None;
+    nodes.push(node);
+    Ok(())
+}
+
+/// The reason a hull cannot be put in a node.
+pub fn place_reason(detail: &OperationDetail, node: i64, unit: i64) -> Option<String> {
+    let Some(target) = find(&detail.nodes, node) else {
+        return Some("The node is not in this operation.".to_string());
+    };
+    if target.id_commander.is_some() || target.commander_name.is_some() {
+        return Some("This node names a commander; clear the commander first.".to_string());
+    }
+    if target.id_unit.is_some() {
+        return Some("This slot already holds a hull.".to_string());
+    }
+    if !detail.units.iter().any(|row| row.id_unit == unit) {
+        return Some("That hull is not on the roster.".to_string());
+    }
+    if find_unit(&detail.nodes, unit).is_some() {
+        return Some("That hull is already in the tree.".to_string());
+    }
+    None
+}
+
+/// Put a roster hull in a slot. The slot's commander is inherited from the hull, not set here.
+pub fn place_unit(detail: &mut OperationDetail, node: i64, unit: i64) -> Result<(), String> {
+    if let Some(reason) = place_reason(detail, node, unit) {
+        return Err(reason);
+    }
+    let roster = detail
+        .units
+        .iter()
+        .find(|row| row.id_unit == unit)
+        .cloned()
+        .ok_or_else(|| "That hull is not on the roster.".to_string())?;
+    let target = find_mut(&mut detail.nodes, node)
+        .ok_or_else(|| "The node is not in this operation.".to_string())?;
+    target.id_unit = Some(unit);
+    target.unit_name = Some(roster.name);
+    target.hull_number = roster.hull_number;
+    Ok(())
+}
+
+/// The reason a hull cannot be detached from a node.
+pub fn detach_reason(detail: &OperationDetail, node: i64) -> Option<String> {
+    let Some(target) = find(&detail.nodes, node) else {
+        return Some("The node is not in this operation.".to_string());
+    };
+    if target.id_unit.is_none() {
+        Some("This node holds no hull.".to_string())
+    } else {
+        None
+    }
+}
+
+/// Detach the hull from a node; the slot stays.
+pub fn detach_unit(detail: &mut OperationDetail, node: i64) -> Result<(), String> {
+    if let Some(reason) = detach_reason(detail, node) {
+        return Err(reason);
+    }
+    let target = find_mut(&mut detail.nodes, node)
+        .ok_or_else(|| "The node is not in this operation.".to_string())?;
+    target.id_unit = None;
+    target.unit_name = None;
+    target.hull_number = None;
+    target.id_commander = None;
+    target.commander_name = None;
+    Ok(())
+}
+
+/// The reason a hull cannot be removed from the roster.
+pub fn remove_unit_reason(detail: &OperationDetail, unit: i64) -> Option<String> {
+    if !detail.units.iter().any(|row| row.id_unit == unit) {
+        return Some("That hull is not on the roster.".to_string());
+    }
+    if find_unit(&detail.nodes, unit).is_some() {
+        return Some("Detach the hull first; it is still in the tree.".to_string());
+    }
+    None
+}
+
+/// Take a hull off the roster. A placed hull is refused.
+pub fn remove_unit(detail: &mut OperationDetail, unit: i64) -> Result<(), String> {
+    if let Some(reason) = remove_unit_reason(detail, unit) {
+        return Err(reason);
+    }
+    detail.units.retain(|row| row.id_unit != unit);
+    Ok(())
+}
+
+/// Change a node's name, icon and note. Empty text clears an optional field.
+pub fn patch_node(
+    nodes: &mut [OperationNodeSummary],
+    id: i64,
+    name: &str,
+    icon: &str,
+    note: &str,
+) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("A node needs a name.".to_string());
+    }
+    let node =
+        find_mut(nodes, id).ok_or_else(|| "The node is not in this operation.".to_string())?;
+    node.name = name.to_string();
+    node.icon = (!icon.trim().is_empty()).then(|| icon.to_string());
+    node.note = (!note.trim().is_empty()).then(|| note.to_string());
+    Ok(())
+}
+
+/// Remove a node and its subtree from wherever it hangs, without touching the caller's vector
+/// until the node is found.
+fn take_node(nodes: &mut Vec<OperationNodeSummary>, id: i64) -> Option<OperationNodeSummary> {
+    if let Some(index) = nodes.iter().position(|node| node.id == id) {
+        return Some(nodes.remove(index));
+    }
+    for node in nodes {
+        if let Some(found) = take_node(&mut node.children, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,6 +949,9 @@ mod tests {
             id,
             parent_id: None,
             name: name.to_string(),
+            icon: None,
+            note: None,
+            id_unit_hierarchy: None,
             position_title: None,
             echelon_name: None,
             echelon_rank: None,

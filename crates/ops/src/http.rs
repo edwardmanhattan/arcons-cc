@@ -2,8 +2,8 @@
 //!
 //! Deliberately not the wall's `arcons_cc::data::Http`: that client reads a picture and must stay
 //! GET-only, and it knows nothing about operations. The ops client is its own, under its own account,
-//! and in this ticket it has **no write method at all**. The first write arrives with the editor
-//! ticket, beside the screen that needs it.
+//! and every write is a **named** method with the contract's body type — there is no generic
+//! `post(path, Value)` a screen can use to invent one.
 //!
 //! Blocking on purpose. The UI thread never calls this: the register read runs on a worker and the
 //! frame loop only sees the answer, exactly as the desk's send and the wall's reads do.
@@ -18,7 +18,8 @@ use serde::de::DeserializeOwned;
 
 use crate::deployment::Deployment;
 use crate::wire::{
-    CreateOperation, Envelope, Helpers, OperationDetail, OperationSummary, OperationType, Viewpoint,
+    CreateNode, CreateOperation, Envelope, Helpers, NodeParent, NodeUnit, OperationDetail,
+    OperationSummary, OperationType, PatchNode, RosterUnits, UserSummary, Viewpoint,
 };
 
 /// How long one request may take. A register that hangs is a screen that never says what happened.
@@ -68,9 +69,23 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connect to the deployment this installation is configured for.
+    /// Connect to the deployment this installation is configured for. A refused credential is a
+    /// sentence in the operator's words, never the path that holds it (`INV-08`).
     pub fn connect() -> Result<Self, Failure> {
-        let deployment = Deployment::load().map_err(|refused| Failure::new(refused.to_string()))?;
+        let deployment = Deployment::load().map_err(|refused| {
+            Failure::new(match refused {
+                crate::deployment::Refused::Credential(_) => {
+                    "the credential is missing, unreadable, or not mode 0600".to_string()
+                }
+                crate::deployment::Refused::NoDeployment { .. } => {
+                    "no deployment: set MINOS_BASE_URL or minos_url in config.toml".to_string()
+                }
+                crate::deployment::Refused::HalfCredential => {
+                    "half a credential: set both MINOS_IDENTIFIER and MINOS_PASSWORD, or neither"
+                        .to_string()
+                }
+            })
+        })?;
         Self::from_deployment(&deployment)
     }
 
@@ -163,30 +178,218 @@ impl Client {
     pub fn create_operation(
         &mut self,
         body: &CreateOperation,
-    ) -> Result<OperationDetail, CreateError> {
+    ) -> Result<OperationDetail, WriteError> {
         let value = serde_json::to_value(body)
-            .map_err(|_| CreateError::new("the brief would not serialise"))?;
-        let mut answer = self.post_raw("/operations", &value)?;
+            .map_err(|_| WriteError::new("the brief would not serialise"))?;
+        self.write(reqwest::Method::POST, "/operations", Some(value), &[201])
+    }
+
+    /// `POST /operations/{id}/nodes` — add a post, a hull slot or a root. The body's absence of
+    /// `id_commander` is what makes a slot a slot; absence of `parent_id` makes it a root.
+    pub fn create_node(
+        &mut self,
+        operation: i64,
+        body: &CreateNode,
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(body)
+            .map_err(|_| WriteError::new("the node would not serialise"))?;
+        self.write(
+            reqwest::Method::POST,
+            &format!("/operations/{operation}/nodes"),
+            Some(value),
+            &[201],
+        )
+    }
+
+    /// `PATCH /operations/{id}/nodes/{node_id}` — the name, icon and note fields only.
+    pub fn patch_node(
+        &mut self,
+        operation: i64,
+        node: i64,
+        body: &PatchNode,
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(body)
+            .map_err(|_| WriteError::new("the node change would not serialise"))?;
+        self.write(
+            reqwest::Method::PATCH,
+            &format!("/operations/{operation}/nodes/{node}"),
+            Some(value),
+            &[200],
+        )
+    }
+
+    /// `DELETE /operations/{id}/nodes/{node_id}` — the server refuses a node with children.
+    pub fn delete_node(
+        &mut self,
+        operation: i64,
+        node: i64,
+    ) -> Result<OperationDetail, WriteError> {
+        self.write(
+            reqwest::Method::DELETE,
+            &format!("/operations/{operation}/nodes/{node}"),
+            None,
+            &[200],
+        )
+    }
+
+    /// `PUT /operations/{id}/nodes/{node_id}/parent`.
+    pub fn reparent_node(
+        &mut self,
+        operation: i64,
+        node: i64,
+        parent: i64,
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(NodeParent { parent_id: parent })
+            .map_err(|_| WriteError::new("the parent change would not serialise"))?;
+        self.write(
+            reqwest::Method::PUT,
+            &format!("/operations/{operation}/nodes/{node}/parent"),
+            Some(value),
+            &[200],
+        )
+    }
+
+    /// `DELETE /operations/{id}/nodes/{node_id}/parent` — lift a node to a root.
+    pub fn lift_node(&mut self, operation: i64, node: i64) -> Result<OperationDetail, WriteError> {
+        self.write(
+            reqwest::Method::DELETE,
+            &format!("/operations/{operation}/nodes/{node}/parent"),
+            None,
+            &[200],
+        )
+    }
+
+    /// `PUT /operations/{id}/nodes/{node_id}/unit` — put a hull in a slot.
+    pub fn place_unit(
+        &mut self,
+        operation: i64,
+        node: i64,
+        unit: i64,
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(NodeUnit { id_unit: unit })
+            .map_err(|_| WriteError::new("the placement would not serialise"))?;
+        self.write(
+            reqwest::Method::PUT,
+            &format!("/operations/{operation}/nodes/{node}/unit"),
+            Some(value),
+            &[200],
+        )
+    }
+
+    /// `DELETE /operations/{id}/nodes/{node_id}/unit` — detach the hull; the slot stays.
+    pub fn detach_unit(
+        &mut self,
+        operation: i64,
+        node: i64,
+    ) -> Result<OperationDetail, WriteError> {
+        self.write(
+            reqwest::Method::DELETE,
+            &format!("/operations/{operation}/nodes/{node}/unit"),
+            None,
+            &[200],
+        )
+    }
+
+    /// `POST /operations/{id}/units` — add hulls to the roster in one request. The batch screen
+    /// arrives with ticket 7; the client's verb is typed now.
+    pub fn add_units(
+        &mut self,
+        operation: i64,
+        units: &[i64],
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(RosterUnits {
+            units: units.to_vec(),
+        })
+        .map_err(|_| WriteError::new("the roster change would not serialise"))?;
+        self.write(
+            reqwest::Method::POST,
+            &format!("/operations/{operation}/units"),
+            Some(value),
+            &[201],
+        )
+    }
+
+    /// `DELETE /operations/{id}/units` — remove hulls from the roster in one request.
+    pub fn remove_units(
+        &mut self,
+        operation: i64,
+        units: &[i64],
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(RosterUnits {
+            units: units.to_vec(),
+        })
+        .map_err(|_| WriteError::new("the roster change would not serialise"))?;
+        self.write(
+            reqwest::Method::DELETE,
+            &format!("/operations/{operation}/units"),
+            Some(value),
+            &[200],
+        )
+    }
+
+    /// `DELETE /operations/{id}/units/{unit_id}` — take one hull off the roster. A placed hull is
+    /// refused by the server; the tray pre-checks it so the sentence names detaching first.
+    pub fn remove_unit(
+        &mut self,
+        operation: i64,
+        unit: i64,
+    ) -> Result<OperationDetail, WriteError> {
+        self.write(
+            reqwest::Method::DELETE,
+            &format!("/operations/{operation}/units/{unit}"),
+            None,
+            &[200],
+        )
+    }
+
+    /// `GET /users?search=` — the people the commander select offers.
+    pub fn users(&mut self, search: &str) -> Result<Vec<UserSummary>, Failure> {
+        self.get_query(
+            "/users",
+            &[
+                ("page_size", "50".to_string()),
+                ("page_number", "1".to_string()),
+                ("search", search.to_string()),
+            ],
+        )
+    }
+
+    /// One write, with a single refresh on `401`. Success is the statuses the route's contract
+    /// names; anything else keeps the server's message and `data.errors`.
+    fn write(
+        &mut self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+        success: &[u16],
+    ) -> Result<OperationDetail, WriteError> {
+        let mut answer = self.write_raw(method.clone(), path, body.as_ref())?;
         if answer.status == 401 {
-            self.refresh().map_err(CreateError::from_failure)?;
-            answer = self.post_raw("/operations", &value)?;
+            self.refresh().map_err(WriteError::from_failure)?;
+            answer = self.write_raw(method, path, body.as_ref())?;
         }
-        if answer.status != 201 {
-            return Err(CreateError::from_answer(answer));
+        if !success.contains(&answer.status) {
+            return Err(WriteError::from_answer(answer));
         }
         let envelope: Envelope<OperationDetail> = serde_json::from_str(&answer.body)
-            .map_err(|_| CreateError::new("the created operation was not the shape we read"))?;
+            .map_err(|_| WriteError::new("the operation was not the shape we read"))?;
         Ok(envelope.data)
     }
 
-    fn post_raw(&self, path: &str, body: &serde_json::Value) -> Result<Answer, Failure> {
-        let response = self
+    fn write_raw(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<Answer, Failure> {
+        let mut call = self
             .agent
-            .post(format!("{}{}", self.base, path))
-            .bearer_auth(&self.access)
-            .json(body)
-            .send()
-            .map_err(|error| Failure::new(short(&error)))?;
+            .request(method, format!("{}{}", self.base, path))
+            .bearer_auth(&self.access);
+        if let Some(body) = body {
+            call = call.json(body);
+        }
+        let response = call.send().map_err(|error| Failure::new(short(&error)))?;
         let status = response.status().as_u16();
         let body = response
             .text()
@@ -197,10 +400,18 @@ impl Client {
     /// One GET, with a single refresh on `401`. A non-200 is a failure; the body is read for the
     /// status only, never printed.
     fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T, Failure> {
-        let mut answer = self.get_raw(path)?;
+        self.get_query(path, &[])
+    }
+
+    fn get_query<T: DeserializeOwned>(
+        &mut self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, Failure> {
+        let mut answer = self.get_raw(path, query)?;
         if answer.status == 401 {
             self.refresh()?;
-            answer = self.get_raw(path)?;
+            answer = self.get_raw(path, query)?;
         }
         if answer.status != 200 {
             return Err(Failure::new(format!(
@@ -213,10 +424,11 @@ impl Client {
         Ok(envelope.data)
     }
 
-    fn get_raw(&self, path: &str) -> Result<Answer, Failure> {
+    fn get_raw(&self, path: &str, query: &[(&str, String)]) -> Result<Answer, Failure> {
         let response = self
             .agent
             .get(format!("{}{}", self.base, path))
+            .query(query)
             .bearer_auth(&self.access)
             .send()
             .map_err(|error| Failure::new(short(&error)))?;
@@ -307,15 +519,15 @@ fn agent() -> Result<reqwest::blocking::Client, Failure> {
         .map_err(|error| Failure::new(short(&error)))
 }
 
-/// A refused create, with the fields Minos named. A field map is the only part a form can act on; the
+/// A refused write, with the fields Minos named. A field map is the only part a form can act on; the
 /// page-level sentence is the fallback for a 422 or a transport failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreateError {
+pub struct WriteError {
     pub message: String,
     pub fields: BTreeMap<String, String>,
 }
 
-impl CreateError {
+impl WriteError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -350,19 +562,19 @@ impl CreateError {
     }
 }
 
-impl From<Failure> for CreateError {
+impl From<Failure> for WriteError {
     fn from(failure: Failure) -> Self {
         Self::new(failure.message)
     }
 }
 
-impl std::fmt::Display for CreateError {
+impl std::fmt::Display for WriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
 }
 
-impl std::error::Error for CreateError {}
+impl std::error::Error for WriteError {}
 
 #[cfg(test)]
 mod tests {
@@ -377,7 +589,7 @@ mod tests {
             r#"{"status_code":409,"message":"Conflict occurred","data":{"errors":{"code_name":"This value is already in use."}}}"#
                 .to_string(),
         );
-        let error = CreateError::from_answer(answer);
+        let error = WriteError::from_answer(answer);
         assert_eq!(error.message, "Conflict occurred");
         assert_eq!(
             error.fields.get("code_name").map(String::as_str),
@@ -386,12 +598,34 @@ mod tests {
     }
 
     #[test]
+    fn a_400_keeps_each_request_field_and_a_404_names_the_resource() {
+        let answer = Answer::new(
+            400,
+            r#"{"status_code":400,"message":"Bad request","data":{"errors":{"name":"This field is required.","parent_id":"The parent is not in this operation."}}}"#
+                .to_string(),
+        );
+        let error = WriteError::from_answer(answer);
+        assert_eq!(error.fields.len(), 2);
+        assert_eq!(
+            error.fields.get("parent_id").map(String::as_str),
+            Some("The parent is not in this operation.")
+        );
+
+        let missing = WriteError::from_answer(Answer::new(
+            404,
+            r#"{"status_code":404,"message":"Not Found","data":null}"#.to_string(),
+        ));
+        assert_eq!(missing.message, "Not Found");
+        assert!(missing.fields.is_empty());
+    }
+
+    #[test]
     fn a_422_with_no_data_is_still_a_sentence() {
         let answer = Answer::new(
             422,
             r#"{"status_code":422,"message":"Unprocessable Entity","data":null}"#.to_string(),
         );
-        let error = CreateError::from_answer(answer);
+        let error = WriteError::from_answer(answer);
         assert!(error.fields.is_empty());
         assert_eq!(error.message, "Unprocessable Entity");
     }
