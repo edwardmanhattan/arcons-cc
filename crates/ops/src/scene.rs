@@ -1,21 +1,26 @@
 //! **The named states a capture renders** — the operations app's side of Rune's `AppSpec::scenes`.
 //!
 //! A scene is `&'static [(&'static str, fn(&mut State))]`, exactly as on the wall and the desk. The
-//! register is the only screen ticket #348 builds; later tickets add the editor, the picker, readiness,
-//! the batch and execution.
+//! register, the brief and the chain editor are the screens so far; later tickets add the picker,
+//! readiness, the batch and execution.
 
 use arcons_cc::verify::Bounds;
 use serde::Deserialize;
 
+use crate::editor::Editor;
 use crate::register::{RegisterRow, branch_name, branch_options};
-use crate::ui::{Form, Screen, State};
+use crate::ui::{Chain, Form, Screen, State};
 use crate::wire::{Envelope, Helpers, OperationSummary, OperationType};
 
 /// One scene: a name and the function that builds its state.
 pub type Scene = (&'static str, fn(&mut State));
 
 /// Every scene the binary can render, in the order `--scenes` prints them.
-pub const SCENES: &[Scene] = &[("register", register), ("new-operation", new_operation)];
+pub const SCENES: &[Scene] = &[
+    ("register", register),
+    ("new-operation", new_operation),
+    ("editor", editor),
+];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
 /// not a live recording: the backend was unavailable when this ticket was written, and
@@ -87,6 +92,19 @@ fn new_operation(state: &mut State) {
     state.form.brief.id_operation_type = state.types.first().map(|kind| kind.id);
 }
 
+/// The editor at rest: the recorded detail's forest, the force, and the filled hull slot selected
+/// so the inspector shows a commander inherited from `unit_commanders`.
+fn editor(state: &mut State) {
+    *state = sample();
+    let detail = sample_detail();
+    let id = detail.id;
+    state.screen = Screen::Operation(id);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail)));
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(4);
+    }
+}
+
 /// The current scene by name; a test can render one without a window.
 pub fn state_for(name: &str) -> Option<State> {
     let scene = SCENES.iter().find(|(scene, _)| *scene == name)?;
@@ -95,9 +113,9 @@ pub fn state_for(name: &str) -> Option<State> {
     Some(state)
 }
 
-/// The capture bounds for a scene. The register has not been measured on CI yet, so it takes the
-/// wall's ordinary defaults; when the first real diff is recorded, the number goes here beside the
-/// scene list it describes.
+/// The capture bounds for a scene. No ops scene has needed an exception yet, so all three take the
+/// wall's ordinary defaults; when a CI run measures one, its number goes here beside the scene list
+/// it describes.
 pub fn bounds(_name: &str) -> Bounds {
     arcons_cc::verify::golden_bounds(_name)
 }
@@ -110,7 +128,7 @@ pub fn sample_types() -> Vec<OperationType> {
     envelope.data
 }
 
-/// One detail fixture, for the wire and count tests before the editor reads one.
+/// One detail fixture: the register's counts and the editor's forest are the same recording.
 pub fn sample_detail() -> crate::wire::OperationDetail {
     #[derive(Deserialize)]
     struct DetailEnvelope {

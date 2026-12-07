@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::http::{Client, Failure};
 use crate::wire::{
-    Helpers, OperationDetail, OperationNode, OperationSummary, OperationType, Viewpoint,
+    Helpers, OperationDetail, OperationNodeSummary, OperationSummary, OperationType, Viewpoint,
 };
 
 /// One row of the register. `placed` is `None` when the detail could not be read; the cell draws a
@@ -68,8 +68,8 @@ fn short_date(stamp: &str) -> String {
 }
 
 /// How many rostered hulls are in the tree: every node with an `id_unit`, counted once, at any depth.
-pub fn count_placed(nodes: &[OperationNode]) -> usize {
-    fn walk(nodes: &[OperationNode], seen: &mut HashSet<i64>) {
+pub fn count_placed(nodes: &[OperationNodeSummary]) -> usize {
+    fn walk(nodes: &[OperationNodeSummary], seen: &mut HashSet<i64>) {
         for node in nodes {
             if let Some(id_unit) = node.id_unit {
                 seen.insert(id_unit);

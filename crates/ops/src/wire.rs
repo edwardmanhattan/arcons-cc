@@ -37,9 +37,9 @@ pub struct OperationSummary {
     pub time_end: Option<String>,
 }
 
-/// `GET /operations/{id}` — the fields this ticket counts. The rest of the detail is decoded by the
-/// editor ticket; unknown fields are ignored, as the server adds them without ceremony.
-#[derive(Debug, Clone, Deserialize)]
+/// `GET /operations/{id}` — identity, the roster and the organisation forest. Fields no screen
+/// reads yet are ignored, as the server adds them without ceremony.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct OperationDetail {
     pub id: i64,
     pub name: String,
@@ -58,15 +58,15 @@ pub struct OperationDetail {
     #[serde(default)]
     pub time_end: Option<String>,
     #[serde(default)]
-    pub units: Vec<OperationUnit>,
+    pub units: Vec<OperationUnitSummary>,
     #[serde(default)]
-    pub nodes: Vec<OperationNode>,
+    pub nodes: Vec<OperationNodeSummary>,
 }
 
 /// One hull on the roster. It carries no commander: the readiness ticket reads that from
 /// `GET /units/{id}/commander`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct OperationUnit {
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct OperationUnitSummary {
     pub id_unit: i64,
     pub name: String,
     #[serde(default)]
@@ -74,21 +74,33 @@ pub struct OperationUnit {
 }
 
 /// One node of the organisation tree. `children` is always an array on the wire; a leaf's may be
-/// omitted by a tolerant fixture, so the type defaults it to empty.
-#[derive(Debug, Clone, Deserialize)]
-pub struct OperationNode {
+/// omitted by a tolerant fixture, so the type defaults it to empty. Every other optional field is
+/// an **absence**, not a default: a vacant post has no commander, a post with no hull has no
+/// `id_unit`, and an absent `echelon_rank` is not rank zero.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct OperationNodeSummary {
     pub id: i64,
     #[serde(default)]
     pub parent_id: Option<i64>,
     pub name: String,
     #[serde(default)]
+    pub position_title: Option<String>,
+    #[serde(default)]
+    pub echelon_name: Option<String>,
+    #[serde(default)]
+    pub echelon_rank: Option<i32>,
+    #[serde(default)]
     pub id_unit: Option<i64>,
+    #[serde(default)]
+    pub unit_name: Option<String>,
+    #[serde(default)]
+    pub hull_number: Option<String>,
     #[serde(default)]
     pub id_commander: Option<i64>,
     #[serde(default)]
     pub commander_name: Option<String>,
     #[serde(default)]
-    pub children: Vec<OperationNode>,
+    pub children: Vec<OperationNodeSummary>,
 }
 
 /// `GET /operation-types` — the seven seeded joint types. A lookup, so the client does not hardcode

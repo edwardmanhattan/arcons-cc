@@ -10,6 +10,7 @@
 
 pub mod brief;
 pub mod deployment;
+pub mod editor;
 pub mod http;
 pub mod identity;
 pub mod register;

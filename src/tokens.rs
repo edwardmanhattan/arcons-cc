@@ -129,7 +129,7 @@ pub const DESK_MARK_W: f32 = 44.0;
 pub const OPS_WINDOW: (f32, f32) = (1440.0, 900.0);
 
 /// The operations surface's air. The register is a table with a header and a filter row; the editor
-/// will use the same rhythm, so the two screens read as one application.
+/// uses the same rhythm, so the screens read as one application.
 pub const OPS_PAD: f32 = 24.0;
 pub const OPS_GAP: f32 = 16.0;
 /// One register row: two lines (the operation and its code), tall enough for both.
@@ -138,11 +138,14 @@ pub const OPS_ROW_H: f32 = 52.0;
 pub const OPS_SEARCH_W: f32 = 300.0;
 /// One filter select in the register's filter row.
 pub const OPS_FILTER_W: f32 = 200.0;
-/// The detail page's label column, so its values share one baseline.
-pub const OPS_FACT_LABEL_W: f32 = 160.0;
 /// The new-operation page: the preview column, and one date-time field in the window row.
 pub const OPS_PREVIEW_W: f32 = 340.0;
 pub const OPS_DATETIME_W: f32 = 280.0;
+/// The editor's side panes: the force tray and the read-only inspector. The chain takes the rest.
+pub const OPS_FORCE_W: f32 = 280.0;
+pub const OPS_INSPECTOR_W: f32 = 320.0;
+/// A slot with no hull and no commander is dashed; the dash is a size, so it lives here.
+pub const OPS_SLOT_DASH: (f32, f32) = (4.0, 3.0);
 
 /// Below this the picture stops being readable at wall distance, so the window refuses to shrink.
 pub const MIN_WINDOW: (f32, f32) = (640.0, 360.0);
