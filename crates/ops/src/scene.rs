@@ -20,6 +20,7 @@ pub const SCENES: &[Scene] = &[
     ("register", register),
     ("new-operation", new_operation),
     ("editor", editor),
+    ("chain-edited", chain_edited),
 ];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
@@ -105,6 +106,21 @@ fn editor(state: &mut State) {
     }
 }
 
+/// The editor after a placement and a re-parent: `KRI Z` fills the empty root slot, and `KRI X`
+/// moves from `Gugus 1` to `Gugus 2`. The detail is still the fixture's; nothing here is a write.
+fn chain_edited(state: &mut State) {
+    *state = sample();
+    let mut detail = sample_detail();
+    crate::editor::place_unit(&mut detail, 6, 103).expect("KRI Z is on the roster");
+    crate::editor::reparent_node(&mut detail.nodes, 4, 3).expect("KRI X may move under Gugus 2");
+    let id = detail.id;
+    state.screen = Screen::Operation(id);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail)));
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(6);
+    }
+}
+
 /// The current scene by name; a test can render one without a window.
 pub fn state_for(name: &str) -> Option<State> {
     let scene = SCENES.iter().find(|(scene, _)| *scene == name)?;
@@ -113,7 +129,7 @@ pub fn state_for(name: &str) -> Option<State> {
     Some(state)
 }
 
-/// The capture bounds for a scene. No ops scene has needed an exception yet, so all three take the
+/// The capture bounds for a scene. No ops scene has needed an exception yet, so all four take the
 /// wall's ordinary defaults; when a CI run measures one, its number goes here beside the scene list
 /// it describes.
 pub fn bounds(_name: &str) -> Bounds {

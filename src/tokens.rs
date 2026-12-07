@@ -146,6 +146,16 @@ pub const OPS_FORCE_W: f32 = 280.0;
 pub const OPS_INSPECTOR_W: f32 = 320.0;
 /// A slot with no hull and no commander is dashed; the dash is a size, so it lives here.
 pub const OPS_SLOT_DASH: (f32, f32) = (4.0, 3.0);
+/// The root strip above the chain: the only target that lifts a node to the top level.
+pub const OPS_ROOT_STRIP_H: f32 = 34.0;
+/// A label over its value, and a heading over its subtitle.
+pub const OPS_LINE_GAP: f32 = 2.0;
+pub const OPS_TITLE_GAP: f32 = 1.0;
+/// The selected card's ring, and the ring a valid/invalid drop target wears.
+pub const OPS_SELECT_RING: f32 = 2.0;
+/// The add and edit dialogs, and the force tray's per-row menu.
+pub const OPS_DIALOG_W: f32 = 460.0;
+pub const OPS_MENU_W: f32 = 190.0;
 
 /// Below this the picture stops being readable at wall distance, so the window refuses to shrink.
 pub const MIN_WINDOW: (f32, f32) = (640.0, 360.0);

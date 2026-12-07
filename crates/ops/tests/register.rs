@@ -1,5 +1,5 @@
 //! #348's proof: the wire the register reads, the filters, the absence rules, the branch vocabulary,
-//! the credential mode, and the one promise the source can check — this client has no write method.
+//! the credential mode, and the one promise the source can check — every write is a named method.
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -150,10 +150,11 @@ fn the_operation_types_fixture_is_the_seven_joint_types() {
 
 #[test]
 fn the_scene_lists_the_register_and_builds_six_rows() {
-    assert_eq!(scene::SCENES.len(), 3);
+    assert_eq!(scene::SCENES.len(), 4);
     assert_eq!(scene::SCENES[0].0, "register");
     assert_eq!(scene::SCENES[1].0, "new-operation");
     assert_eq!(scene::SCENES[2].0, "editor");
+    assert_eq!(scene::SCENES[3].0, "chain-edited");
     let state = scene::state_for("register").expect("the register scene");
     assert_eq!(state.rows.len(), 6);
     assert!(state.booted, "a capture must not start a network thread");
@@ -190,6 +191,17 @@ fn the_ops_client_has_only_the_named_write() {
         "pub fn helpers(",
         "pub fn viewpoint(",
         "pub fn create_operation(",
+        "pub fn create_node(",
+        "pub fn patch_node(",
+        "pub fn delete_node(",
+        "pub fn reparent_node(",
+        "pub fn lift_node(",
+        "pub fn place_unit(",
+        "pub fn detach_unit(",
+        "pub fn add_units(",
+        "pub fn remove_units(",
+        "pub fn remove_unit(",
+        "pub fn users(",
     ] {
         assert!(
             source.contains(present),
