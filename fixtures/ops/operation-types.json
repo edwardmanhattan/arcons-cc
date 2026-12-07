@@ -1,0 +1,62 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": [
+    {
+      "id": 1,
+      "code": "J1",
+      "name": "Operasi Gabungan",
+      "id_name": "Operasi Gabungan",
+      "is_joint": true,
+      "is_system": false
+    },
+    {
+      "id": 2,
+      "code": "J2",
+      "name": "Operasi Laut",
+      "id_name": "Operasi Laut",
+      "is_joint": true,
+      "is_system": false
+    },
+    {
+      "id": 3,
+      "code": "J3",
+      "name": "Operasi Udara",
+      "id_name": "Operasi Udara",
+      "is_joint": true,
+      "is_system": false
+    },
+    {
+      "id": 4,
+      "code": "J4",
+      "name": "Operasi Darat",
+      "id_name": "Operasi Darat",
+      "is_joint": true,
+      "is_system": false
+    },
+    {
+      "id": 5,
+      "code": "J5",
+      "name": "Operasi Amfibi",
+      "id_name": "Operasi Amfibi",
+      "is_joint": true,
+      "is_system": false
+    },
+    {
+      "id": 6,
+      "code": "J6",
+      "name": "Operasi Khusus",
+      "id_name": "Operasi Khusus",
+      "is_joint": true,
+      "is_system": false
+    },
+    {
+      "id": 7,
+      "code": "J7",
+      "name": "Operasi Dukungan",
+      "id_name": "Operasi Dukungan",
+      "is_joint": true,
+      "is_system": false
+    }
+  ]
+}

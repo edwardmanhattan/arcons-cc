@@ -1,0 +1,63 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": {
+    "id": 1,
+    "name": "Operasi Laut Natuna",
+    "code_name": "NATUNA-26",
+    "state": "planning",
+    "units": [
+      { "id_unit": 101, "name": "KRI X", "hull_number": "123" },
+      { "id_unit": 102, "name": "KRI Y", "hull_number": "456" },
+      { "id_unit": 103, "name": "KRI Z", "hull_number": "789" },
+      { "id_unit": 104, "name": "KRI W", "hull_number": "012" }
+    ],
+    "nodes": [
+      {
+        "id": 1,
+        "parent_id": null,
+        "name": "Operasi Gabungan",
+        "id_commander": 11,
+        "commander_name": "Kol. A. S.",
+        "children": [
+          {
+            "id": 2,
+            "parent_id": 1,
+            "name": "Gugus 1",
+            "id_commander": 12,
+            "commander_name": "Letkol B.",
+            "children": [
+              {
+                "id": 4,
+                "parent_id": 2,
+                "name": "KRI X",
+                "id_unit": 101,
+                "id_commander": 13,
+                "commander_name": "Mayor C.",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "parent_id": 1,
+            "name": "Gugus 2",
+            "id_commander": 14,
+            "commander_name": "Mayor D.",
+            "children": [
+              {
+                "id": 5,
+                "parent_id": 3,
+                "name": "KRI Y",
+                "id_unit": 102,
+                "id_commander": 15,
+                "commander_name": "Kapten E.",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

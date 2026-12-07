@@ -69,6 +69,7 @@ cargo run -- --fullscreen
 cargo run -- --snap out/frame.png   # Rune's headless snapshot; #9 wraps this in scripts/capture.sh
 cargo run -- --record               # rewrite fixtures/control/: the geometry and the answers a client mirrors (#220, #224)
 cargo run -- ctl pane focus 2      # drive a running wall from another terminal (docs/control.md)
+cargo run -p ops                   # the operations editor (ADR-0010); its own CMS account, no map
 scripts/conformance.sh fixtures/control/session.jsonl   # replay the recorded exchanges (#224)
 scripts/build-debian.sh          # dist/: the wall and the desk, release with the map, as a tarball and a .deb
                                  #   (the same command CI's `debian` job runs; needs the prebuilt core)
@@ -130,11 +131,13 @@ src/platform.rs  the log, SIGTERM, the start clock
 src/selfcheck.rs --self-check: config, credential, login, REST, socket, seed (0–6)
 src/scene.rs     the named states a capture renders: fixture feed, no network, virtual clock
 src/verify.rs    --assert: pixel and structure questions with numbers
-scripts/         verify.sh (the gate), capture.sh <scene>, assert.sh <png>, capture-desk.sh <scene>
+scripts/         verify.sh (the gate), capture.sh <scene>, assert.sh <png>, capture-desk.sh <scene>, capture-ops.sh <scene>
 fixtures/scenes/ the 40-vessel feed the scenes load; golden/ the captures they must match
 docs/            verification contract, invariants, ADRs, control.md (the control plane), mobile-remote.md (the phone), mobile-ui.md (its screen), runbook.md
 clients/phone/   the phone: a Dart package the corpus holds to the protocol (ADR-0008, #248). `dart test`, not the gate
 tools/dev-relay/ a development relay: the phone's path with real sockets on both ends (#268). Not the contract
 crates/desk/     the desk: this installation's device id and the time field that says live or backfill
                  (#275, ADR-0009). `cargo run` is the wall; `cargo run -p desk` is the desk
+crates/ops/      the operations editor: the register, the chain of command and the readiness gate
+                 (#347, ADR-0010). `cargo run -p ops` is the CMS side; its account is not the wall's
 ```

@@ -300,7 +300,6 @@ dependencies = [
  "qrcodegen",
  "reqwest 0.13.1",
  "rune",
- "rune-kit",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3624,6 +3623,18 @@ dependencies = [
  "libc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "ops"
+version = "0.1.0"
+dependencies = [
+ "arcons-cc",
+ "reqwest 0.13.1",
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

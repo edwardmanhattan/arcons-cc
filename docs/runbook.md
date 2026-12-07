@@ -60,6 +60,29 @@ self-check reads one row per resource, so the account also needs `read` on each 
 `/system/unit-organisations`, `/system/tni-command`, `/system/banglinstra`): a missing one is a
 `FAILED` row that names it, and exit `4`.
 
+### The operations app's credential
+
+`ops` is the third client (ADR-0010). It reads the same `config.toml` for `minos_url` and the same
+`MINOS_BASE_URL` / `MINOS_IDENTIFIER` / `MINOS_PASSWORD` / `MINOS_REFRESH_TOKEN` environment, but its
+secret has its own file beside it:
+
+```toml
+# ~/.config/arcons-cc/ops-credentials.toml
+refresh_token = "…"
+```
+
+```sh
+chmod 600 ~/.config/arcons-cc/ops-credentials.toml
+cargo run -p ops -- --self-check; echo $?   # 0 ok · 1 config · 2 credential · 3 login · 4 operations read
+```
+
+It does **not** take the wall's `credentials` key, so one `config.toml` can serve the wall, the desk and
+the ops app without one overwriting another's secret. `--credentials PATH` overrides the file for one
+run. The account needs `read` on `/system/operations`, `/system/units`, `/system/users` and
+`/system/helpers`; `create`, `update` and `delete` on `/system/operations` as the screens need them;
+and `update` on `/system/units` for the readiness appointment. It needs no `/system/live-feed` write and
+no commander credential. The ops app is not in the `.deb` yet (#348); build it from the workspace.
+
 ### Rotating it
 
 1. Issue a new refresh token for the wall account.
