@@ -1,16 +1,16 @@
 //! **The named states a capture renders** — the operations app's side of Rune's `AppSpec::scenes`.
 //!
 //! A scene is `&'static [(&'static str, fn(&mut State))]`, exactly as on the wall and the desk. The
-//! register, the brief and the chain editor are the screens so far; later tickets add the picker,
-//! readiness, the batch and execution.
+//! register, the brief, the chain editor and the commander picker are the screens so far; later
+//! tickets add readiness, the batch and execution.
 
 use arcons_cc::verify::Bounds;
 use serde::Deserialize;
 
 use crate::editor::Editor;
 use crate::register::{RegisterRow, branch_name, branch_options};
-use crate::ui::{Chain, Form, Screen, State};
-use crate::wire::{Envelope, Helpers, OperationSummary, OperationType};
+use crate::ui::{Chain, CommanderPicker, CommanderTarget, Form, Screen, State};
+use crate::wire::{Envelope, Helpers, OperationSummary, OperationType, UserSummary};
 
 /// One scene: a name and the function that builds its state.
 pub type Scene = (&'static str, fn(&mut State));
@@ -21,6 +21,7 @@ pub const SCENES: &[Scene] = &[
     ("new-operation", new_operation),
     ("editor", editor),
     ("chain-edited", chain_edited),
+    ("commander-picker", commander_picker),
 ];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
@@ -31,6 +32,7 @@ const OPERATIONS: &str = include_str!("../../../fixtures/ops/operations.json");
 const HELPERS: &str = include_str!("../../../fixtures/ops/helpers.json");
 const TYPES: &str = include_str!("../../../fixtures/ops/operation-types.json");
 const OPERATION_1: &str = include_str!("../../../fixtures/ops/operation-1.json");
+const USERS: &str = include_str!("../../../fixtures/ops/users.json");
 
 /// The scenes' fixed sample. Every value is a value, not a reading: the capture is the same picture on
 /// every machine.
@@ -121,6 +123,31 @@ fn chain_edited(state: &mut State) {
     }
 }
 
+/// The commander picker over `Gugus 1`, with the root's commander selected: the candidate commands
+/// an ancestor, so the scene lights the line root → Gugus 1.
+fn commander_picker(state: &mut State) {
+    *state = sample();
+    let detail = sample_detail();
+    state.screen = Screen::Operation(1);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(2);
+    }
+    let mut picker = CommanderPicker::new(CommanderTarget::Node(2), "Gugus 1".to_string());
+    picker.users = sample_users();
+    picker.selected = Some(11);
+    state.picker_offset = arcons_cc::tokens::OPS_PICKER_OFFSET;
+    state.commander_line = crate::editor::classify_commander(&detail.nodes, 2, 11).line;
+    state.picker = Some(picker);
+}
+
+/// The user vocabulary the commander picker offers. Pinned to the contract like the operations.
+pub fn sample_users() -> Vec<UserSummary> {
+    let envelope: Envelope<Vec<UserSummary>> =
+        serde_json::from_str(USERS).expect("the users fixture is an envelope");
+    envelope.data
+}
+
 /// The current scene by name; a test can render one without a window.
 pub fn state_for(name: &str) -> Option<State> {
     let scene = SCENES.iter().find(|(scene, _)| *scene == name)?;
@@ -129,7 +156,7 @@ pub fn state_for(name: &str) -> Option<State> {
     Some(state)
 }
 
-/// The capture bounds for a scene. No ops scene has needed an exception yet, so all four take the
+/// The capture bounds for a scene. No ops scene has needed an exception yet, so all five take the
 /// wall's ordinary defaults; when a CI run measures one, its number goes here beside the scene list
 /// it describes.
 pub fn bounds(_name: &str) -> Bounds {

@@ -260,7 +260,7 @@ not wire data.
 
 The Minos backend carried no live operations on the recording machine, so these are **pinned to the
 Postman contract** (`docs/minos-backend-postman.json`, added in `0aa6701`), not recorded. The
-register, the brief and the chain editor read them. When the backend has an operation, re-record
+register, the brief, the chain editor and the commander picker read them. When the backend has an operation, re-record
 them from the wire without changing a type; the shapes are the contract's.
 
 | file | what it is |
@@ -269,11 +269,17 @@ them from the wire without changing a type; the shapes are the contract's.
 | `operation-1.json` | `GET /operations/1` — the forest and the roster (#350): two roots, a post with a commander, a filled hull slot with its inherited commander, a dashed empty slot, and a leaf whose `children` is omitted. Four hulls, two placed, so the register and the editor share one detail |
 | `operation-types.json` | `GET /operation-types` — seven seeded joint types; the create form's lookup |
 | `helpers.json` | `GET /helpers` — the service branches the register's branch labels use |
+| `users.json` | `GET /users?search=` — the six people the commander picker offers, with rank and NRP; the fixture's node commanders are ids 11–15, and 16 commands nothing |
 
 `golden/ops/chain-edited.png` is the editor after a placement and a re-parent: `KRI Z` fills the
 empty root slot and `KRI X` moves from `Gugus 1` to `Gugus 2`, using the same model functions the
 write path applies optimistically. The detail is still `operation-1.json`; nothing in the scene is a
 request.
+
+`golden/ops/commander-picker.png` is the commander picker over `Gugus 1`, with the root's commander
+selected: the candidate commands an ancestor, so the tree lights `Operasi Gabungan → Gugus 1` and
+the dialog sits to the right of it. The candidate list includes free, on-chain and elsewhere people;
+the elsewhere rows are dimmed and name the branch they command.
 
 `golden/ops/<scene>.png` is compared the same way as the wall's: through
 `arcons_cc::verify::compare`, with the ops scene's bounds, and only by a human running

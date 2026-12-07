@@ -153,8 +153,12 @@ pub const OPS_LINE_GAP: f32 = 2.0;
 pub const OPS_TITLE_GAP: f32 = 1.0;
 /// The selected card's ring, and the ring a valid/invalid drop target wears.
 pub const OPS_SELECT_RING: f32 = 2.0;
-/// The add and edit dialogs, and the force tray's per-row menu.
+/// The add and edit dialogs, the commander picker, and the force tray's per-row menu.
 pub const OPS_DIALOG_W: f32 = 460.0;
+pub const OPS_PICKER_W: f32 = 560.0;
+pub const OPS_PICKER_LIST_H: f32 = 360.0;
+/// The capture shifts the movable picker right so the tree's lit line stays visible beside it.
+pub const OPS_PICKER_OFFSET: [f32; 2] = [300.0, 0.0];
 pub const OPS_MENU_W: f32 = 190.0;
 
 /// Below this the picture stops being readable at wall distance, so the window refuses to shrink.

@@ -5,8 +5,8 @@
 //! account must stay read-only (ADR-0002) and the desk's is the fix relay (ADR-0009). ADR-0010 records
 //! why this is a third binary rather than a screen in either.
 //!
-//! The register, the brief, the chain editor and its named structure writes are here; the commander
-//! picker, readiness, the batch and execution arrive in later tickets.
+//! The register, the brief, the chain editor with its named structure writes, and the commander
+//! picker are here; readiness, the batch and execution arrive in later tickets.
 
 pub mod brief;
 pub mod deployment;

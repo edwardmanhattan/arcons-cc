@@ -1,0 +1,54 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": [
+    {
+      "id": 11,
+      "username": "kol-as",
+      "name": "Kol. A. S.",
+      "pangkat": "Kolonel",
+      "nrp": "1101",
+      "jabatan": "Panglima Operasi"
+    },
+    {
+      "id": 12,
+      "username": "letkol-b",
+      "name": "Letkol B.",
+      "pangkat": "Letnan Kolonel",
+      "nrp": "1202",
+      "jabatan": "Komandan Gugus 1"
+    },
+    {
+      "id": 13,
+      "username": "mayor-c",
+      "name": "Mayor C.",
+      "pangkat": "Mayor",
+      "nrp": "1303",
+      "jabatan": "Komandan KRI X"
+    },
+    {
+      "id": 14,
+      "username": "mayor-d",
+      "name": "Mayor D.",
+      "pangkat": "Mayor",
+      "nrp": "1404",
+      "jabatan": "Komandan Gugus 2"
+    },
+    {
+      "id": 15,
+      "username": "kapten-e",
+      "name": "Kapten E.",
+      "pangkat": "Kapten",
+      "nrp": "1505",
+      "jabatan": "Komandan KRI Y"
+    },
+    {
+      "id": 16,
+      "username": "kapten-f",
+      "name": "Kapten F.",
+      "pangkat": "Kapten",
+      "nrp": "1606",
+      "jabatan": "Perwira Staf"
+    }
+  ]
+}
