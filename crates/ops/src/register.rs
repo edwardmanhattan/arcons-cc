@@ -8,7 +8,9 @@
 use std::collections::HashSet;
 
 use crate::http::{Client, Failure};
-use crate::wire::{Helpers, OperationDetail, OperationNode, OperationSummary};
+use crate::wire::{
+    Helpers, OperationDetail, OperationNode, OperationSummary, OperationType, Viewpoint,
+};
 
 /// One row of the register. `placed` is `None` when the detail could not be read; the cell draws a
 /// dash rather than "0 / 0", because a failed read is not an empty operation.
@@ -108,11 +110,27 @@ pub fn visible(rows: &[RegisterRow], query: &str, state: &str, branch: &str) -> 
         .collect()
 }
 
-/// Read the register: the list, the branch vocabulary, and one detail per live operation for the
-/// counts. A failed detail is a row with a dash, not a failed register; a failed list is the error.
-pub fn read(client: &mut Client) -> Result<Vec<RegisterRow>, Failure> {
+/// Everything the register and the brief need from one read: the rows and their counts, the branch
+/// vocabulary, the operation types and the deployment's viewpoint. The list is the only fatal part;
+/// a missing lookup or viewpoint leaves the screen usable and says so.
+pub struct Loaded {
+    pub rows: Vec<RegisterRow>,
+    pub helpers: Helpers,
+    pub types: Vec<OperationType>,
+    pub viewpoint: Option<Viewpoint>,
+}
+
+/// Read the register: the list, the branch vocabulary, the types, the viewpoint, and one detail per
+/// live operation for the counts. A failed detail is a row with a dash, not a failed register; a
+/// failed list is the error.
+pub fn read(client: &mut Client) -> Result<Loaded, Failure> {
     let summaries = client.operations()?;
     let helpers = client.helpers().unwrap_or_default();
+    let types = client.operation_types().unwrap_or_default();
+    let viewpoint = client
+        .viewpoint()
+        .ok()
+        .filter(|view| view.latitude.is_some() && view.longitude.is_some());
     let mut rows = Vec::with_capacity(summaries.len());
     for summary in summaries {
         let placed = client
@@ -125,7 +143,34 @@ pub fn read(client: &mut Client) -> Result<Vec<RegisterRow>, Failure> {
             placed,
         });
     }
-    Ok(rows)
+    Ok(Loaded {
+        rows,
+        helpers,
+        types,
+        viewpoint,
+    })
+}
+
+/// A row for an operation the app just created. The create answer is the whole detail, but it has no
+/// tree or roster yet; the counts are zero rather than a failed read.
+pub fn row_from_detail(detail: OperationDetail, helpers: &Helpers) -> RegisterRow {
+    let summary = OperationSummary {
+        id: detail.id,
+        name: detail.name,
+        code_name: detail.code_name,
+        id_operation_type: detail.id_operation_type.unwrap_or(0),
+        operation_type_name: detail.operation_type_name.unwrap_or_default(),
+        state: detail.state,
+        id_service_branch: detail.id_service_branch,
+        map_tag: detail.map_tag,
+        time_start: detail.time_start,
+        time_end: detail.time_end,
+    };
+    RegisterRow {
+        branch: branch_name(&summary, helpers),
+        summary,
+        placed: Some((count_placed(&detail.nodes), detail.units.len())),
+    }
 }
 
 /// The branch names the filter offers: `Joint` first, then the service branches the helpers name, in

@@ -8,6 +8,7 @@
 //! Ticket #348 is the foundation: the binary, its deployment and credential, the read client, the
 //! register and the capture harness. The editor and every write arrive in later tickets.
 
+pub mod brief;
 pub mod deployment;
 pub mod http;
 pub mod identity;

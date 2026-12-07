@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The one envelope every response uses. `data` is the typed answer on a success; a failure is an
 /// HTTP status the client turns into a sentence before it parses.
@@ -45,6 +45,18 @@ pub struct OperationDetail {
     pub name: String,
     pub code_name: String,
     pub state: String,
+    #[serde(default)]
+    pub id_operation_type: Option<i64>,
+    #[serde(default)]
+    pub operation_type_name: Option<String>,
+    #[serde(default)]
+    pub id_service_branch: Option<i64>,
+    #[serde(default)]
+    pub map_tag: Option<String>,
+    #[serde(default)]
+    pub time_start: Option<String>,
+    #[serde(default)]
+    pub time_end: Option<String>,
     #[serde(default)]
     pub units: Vec<OperationUnit>,
     #[serde(default)]
@@ -111,12 +123,58 @@ pub struct HelperRow {
 }
 
 impl Helpers {
+    /// The service branches, in the vocabulary's order. Empty when the table is absent.
+    pub fn service_branches(&self) -> &[HelperRow] {
+        self.helpers
+            .get("service_branches")
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     /// The service branch name for an id, if the table is present.
     pub fn service_branch(&self, id: i64) -> Option<&str> {
-        self.helpers
-            .get("service_branches")?
+        self.service_branches()
             .iter()
             .find(|row| row.id == id)
             .map(|row| row.name.as_str())
     }
+}
+
+/// `GET /viewpoint` — where the map opens. Both coordinates are absent together when the deployment
+/// has not chosen a view; that is a real state, not `0, 0`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Viewpoint {
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
+}
+
+/// `POST /operations` — only the keys the operator set. A joint operation omits `id_service_branch`
+/// entirely; it is not sent as `null`, which is a different statement.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CreateOperation {
+    pub name: String,
+    pub code_name: String,
+    pub id_operation_type: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_service_branch: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewpoint: Option<Viewpoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_end: Option<String>,
 }
