@@ -8,14 +8,14 @@ use arcons_cc::verify::Bounds;
 use serde::Deserialize;
 
 use crate::register::{RegisterRow, branch_name, branch_options};
-use crate::ui::State;
+use crate::ui::{Form, Screen, State};
 use crate::wire::{Envelope, Helpers, OperationSummary, OperationType};
 
 /// One scene: a name and the function that builds its state.
 pub type Scene = (&'static str, fn(&mut State));
 
 /// Every scene the binary can render, in the order `--scenes` prints them.
-pub const SCENES: &[Scene] = &[("register", register)];
+pub const SCENES: &[Scene] = &[("register", register), ("new-operation", new_operation)];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
 /// not a live recording: the backend was unavailable when this ticket was written, and
@@ -63,7 +63,10 @@ pub fn sample() -> State {
     let mut state = State::base();
     state.booted = true;
     state.status = crate::ui::Status::Ready;
-    state.branch_options = branch_options(&helpers.data);
+    state.helpers = helpers.data;
+    state.types = sample_types();
+    state.branch_options = branch_options(&state.helpers);
+    state.branch_choices = state.helpers.service_branches().to_vec();
     state.all = rows;
     state.refilter();
     state
@@ -72,6 +75,16 @@ pub fn sample() -> State {
 /// The register at rest, with all six live operations and no filter.
 fn register(state: &mut State) {
     *state = sample();
+}
+
+/// The brief, blank, with the type vocabulary loaded and the first (joint) type chosen. That is the
+/// state an operator sees after pressing `New operation`: the branch is visibly absent, and the
+/// preview says the new operation starts in planning with no force and no tree.
+fn new_operation(state: &mut State) {
+    *state = sample();
+    state.screen = Screen::New;
+    state.form = Form::new(state.viewpoint.as_ref());
+    state.form.brief.id_operation_type = state.types.first().map(|kind| kind.id);
 }
 
 /// The current scene by name; a test can render one without a window.

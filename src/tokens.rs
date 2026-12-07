@@ -140,6 +140,9 @@ pub const OPS_SEARCH_W: f32 = 300.0;
 pub const OPS_FILTER_W: f32 = 200.0;
 /// The detail page's label column, so its values share one baseline.
 pub const OPS_FACT_LABEL_W: f32 = 160.0;
+/// The new-operation page: the preview column, and one date-time field in the window row.
+pub const OPS_PREVIEW_W: f32 = 340.0;
+pub const OPS_DATETIME_W: f32 = 280.0;
 
 /// Below this the picture stops being readable at wall distance, so the window refuses to shrink.
 pub const MIN_WINDOW: (f32, f32) = (640.0, 360.0);

@@ -11,12 +11,15 @@
 //! A `401` is refreshed **once** and the same GET is re-sent. Any other status is a failure the screen
 //! can show; a `404` is not retried.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
 use crate::deployment::Deployment;
-use crate::wire::{Envelope, Helpers, OperationDetail, OperationSummary, OperationType};
+use crate::wire::{
+    CreateOperation, Envelope, Helpers, OperationDetail, OperationSummary, OperationType, Viewpoint,
+};
 
 /// How long one request may take. A register that hangs is a screen that never says what happened.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -150,6 +153,47 @@ impl Client {
         self.get("/helpers")
     }
 
+    /// `GET /viewpoint` — where the map opens. Both coordinates absent together is a real state.
+    pub fn viewpoint(&mut self) -> Result<Viewpoint, Failure> {
+        self.get("/viewpoint")
+    }
+
+    /// `POST /operations` — the brief. The answer is the operation as stored, with an empty tree and
+    /// roster. A refusal keeps the fields Minos named, so the form can put each beside its input.
+    pub fn create_operation(
+        &mut self,
+        body: &CreateOperation,
+    ) -> Result<OperationDetail, CreateError> {
+        let value = serde_json::to_value(body)
+            .map_err(|_| CreateError::new("the brief would not serialise"))?;
+        let mut answer = self.post_raw("/operations", &value)?;
+        if answer.status == 401 {
+            self.refresh().map_err(CreateError::from_failure)?;
+            answer = self.post_raw("/operations", &value)?;
+        }
+        if answer.status != 201 {
+            return Err(CreateError::from_answer(answer));
+        }
+        let envelope: Envelope<OperationDetail> = serde_json::from_str(&answer.body)
+            .map_err(|_| CreateError::new("the created operation was not the shape we read"))?;
+        Ok(envelope.data)
+    }
+
+    fn post_raw(&self, path: &str, body: &serde_json::Value) -> Result<Answer, Failure> {
+        let response = self
+            .agent
+            .post(format!("{}{}", self.base, path))
+            .bearer_auth(&self.access)
+            .json(body)
+            .send()
+            .map_err(|error| Failure::new(short(&error)))?;
+        let status = response.status().as_u16();
+        let body = response
+            .text()
+            .map_err(|error| Failure::new(short(&error)))?;
+        Ok(Answer::new(status, body))
+    }
+
     /// One GET, with a single refresh on `401`. A non-200 is a failure; the body is read for the
     /// status only, never printed.
     fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T, Failure> {
@@ -261,4 +305,94 @@ fn agent() -> Result<reqwest::blocking::Client, Failure> {
         .timeout(TIMEOUT)
         .build()
         .map_err(|error| Failure::new(short(&error)))
+}
+
+/// A refused create, with the fields Minos named. A field map is the only part a form can act on; the
+/// page-level sentence is the fallback for a 422 or a transport failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateError {
+    pub message: String,
+    pub fields: BTreeMap<String, String>,
+}
+
+impl CreateError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            fields: BTreeMap::new(),
+        }
+    }
+
+    fn from_failure(failure: Failure) -> Self {
+        Self::new(failure.message)
+    }
+
+    fn from_answer(answer: Answer) -> Self {
+        let value: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_default();
+        let message = value
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .filter(|message| !message.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("the request was refused ({})", answer.status));
+        let mut fields = BTreeMap::new();
+        if let Some(errors) = value
+            .pointer("/data/errors")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (field, reason) in errors {
+                if let Some(reason) = reason.as_str() {
+                    fields.insert(field.clone(), reason.to_string());
+                }
+            }
+        }
+        Self { message, fields }
+    }
+}
+
+impl From<Failure> for CreateError {
+    fn from(failure: Failure) -> Self {
+        Self::new(failure.message)
+    }
+}
+
+impl std::fmt::Display for CreateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CreateError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contract's 400 and 409 shapes carry `data.errors` keyed by the request's own field. The
+    /// form puts those beside the inputs; the page sentence is only a fallback.
+    #[test]
+    fn a_refusal_keeps_the_fields_minos_named() {
+        let answer = Answer::new(
+            409,
+            r#"{"status_code":409,"message":"Conflict occurred","data":{"errors":{"code_name":"This value is already in use."}}}"#
+                .to_string(),
+        );
+        let error = CreateError::from_answer(answer);
+        assert_eq!(error.message, "Conflict occurred");
+        assert_eq!(
+            error.fields.get("code_name").map(String::as_str),
+            Some("This value is already in use.")
+        );
+    }
+
+    #[test]
+    fn a_422_with_no_data_is_still_a_sentence() {
+        let answer = Answer::new(
+            422,
+            r#"{"status_code":422,"message":"Unprocessable Entity","data":null}"#.to_string(),
+        );
+        let error = CreateError::from_answer(answer);
+        assert!(error.fields.is_empty());
+        assert_eq!(error.message, "Unprocessable Entity");
+    }
 }
