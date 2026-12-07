@@ -619,6 +619,13 @@ counting and the printed line have one implementation. Its scenes have not been 
 every desk golden takes the defaults; when a run measures one, the number goes beside the desk's scene
 list in `desk::scene::bounds`, not in the wall's table — the wall does not name what the desk draws.
 
+**The operations app compares with the same function** (#348): `ops --compare` calls `verify::compare`
+too, and `scripts/capture-ops.sh` uses the desk's shape — 1440×900, `--scale 1`, two runs identical,
+a human-written golden under `fixtures/golden/ops/`. Its bounds start from the defaults and live in
+`ops::scene::bounds`, beside the scene list it describes; the wall's table does not name what the ops
+app draws. Today the list is one scene, `register`; the editor, the picker, readiness, the batch and
+execution add theirs with their tickets.
+
 ```
 matches fixtures/golden/panes-filter.png within bounds: 376 px differ (0 changed, 376 rounding), max Δ1/255
 (tolerance 2, change 200, rounding 550)

@@ -256,6 +256,24 @@ artwork**: the recorded `asset_url` points at object storage, and a scene may no
 a placement's projected point rather than any ink at all. They are repository art, like `hull.png`,
 not wire data.
 
+## `ops/` — the operations contract, pinned 2026-12-07 (#348)
+
+The Minos backend carried no live operations on the recording machine, so these are **pinned to the
+Postman contract** (`docs/minos-backend-postman.json`, added in `0aa6701`), not recorded, and the
+register scene is the only consumer. When the backend has an operation, re-record them from the wire
+without changing a type; the shapes are the contract's.
+
+| file | what it is |
+| --- | --- |
+| `operations.json` | `GET /operations` — six summaries. Papua's `time_end` is **absent**, which is a window still being planned and the dash the register draws |
+| `operation-1.json` | `GET /operations/1` — the forest and the roster, four hulls and two placed, so the detail's counts have a fixture |
+| `operation-types.json` | `GET /operation-types` — seven seeded joint types; the create form's lookup |
+| `helpers.json` | `GET /helpers` — the service branches the register's branch labels use |
+
+`golden/ops/<scene>.png` is compared the same way as the wall's: through
+`arcons_cc::verify::compare`, with the ops scene's bounds, and only by a human running
+`scripts/capture-ops.sh --update-goldens`.
+
 `golden/<scene>.png` is one capture per scene, compared **byte for byte** (`INV-11`). It changes only
 through `scripts/capture.sh --update-goldens`, which a human runs after looking at the diff. A golden
 that changes in passing is a golden that has stopped being a check.

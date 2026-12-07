@@ -1,0 +1,122 @@
+//! The operations wire, as the contract describes it.
+//!
+//! The source is `docs/minos-backend-postman.json` (the `operations` and `operation-types` folders);
+//! the pinned OpenAPI does not carry them yet. The fields here are the ones the register reads, and
+//! absent optional fields are `Option`, never defaults — a missing `time_end` is a window still being
+//! planned, not the epoch, and a missing `id_service_branch` is a joint operation, not a branch zero.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+/// The one envelope every response uses. `data` is the typed answer on a success; a failure is an
+/// HTTP status the client turns into a sentence before it parses.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Envelope<T> {
+    pub status_code: u16,
+    pub message: String,
+    pub data: T,
+}
+
+/// `GET /operations` — a live operation, without its tree or roster.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OperationSummary {
+    pub id: i64,
+    pub name: String,
+    pub code_name: String,
+    pub id_operation_type: i64,
+    pub operation_type_name: String,
+    pub state: String,
+    #[serde(default)]
+    pub id_service_branch: Option<i64>,
+    #[serde(default)]
+    pub map_tag: Option<String>,
+    #[serde(default)]
+    pub time_start: Option<String>,
+    #[serde(default)]
+    pub time_end: Option<String>,
+}
+
+/// `GET /operations/{id}` — the fields this ticket counts. The rest of the detail is decoded by the
+/// editor ticket; unknown fields are ignored, as the server adds them without ceremony.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OperationDetail {
+    pub id: i64,
+    pub name: String,
+    pub code_name: String,
+    pub state: String,
+    #[serde(default)]
+    pub units: Vec<OperationUnit>,
+    #[serde(default)]
+    pub nodes: Vec<OperationNode>,
+}
+
+/// One hull on the roster. It carries no commander: the readiness ticket reads that from
+/// `GET /units/{id}/commander`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OperationUnit {
+    pub id_unit: i64,
+    pub name: String,
+    #[serde(default)]
+    pub hull_number: Option<String>,
+}
+
+/// One node of the organisation tree. `children` is always an array on the wire; a leaf's may be
+/// omitted by a tolerant fixture, so the type defaults it to empty.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OperationNode {
+    pub id: i64,
+    #[serde(default)]
+    pub parent_id: Option<i64>,
+    pub name: String,
+    #[serde(default)]
+    pub id_unit: Option<i64>,
+    #[serde(default)]
+    pub id_commander: Option<i64>,
+    #[serde(default)]
+    pub commander_name: Option<String>,
+    #[serde(default)]
+    pub children: Vec<OperationNode>,
+}
+
+/// `GET /operation-types` — the seven seeded joint types. A lookup, so the client does not hardcode
+/// the list; `is_joint` is the field the create form reads.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OperationType {
+    pub id: i64,
+    pub code: String,
+    pub name: String,
+    #[serde(default)]
+    pub id_name: Option<String>,
+    pub is_joint: bool,
+    #[serde(default)]
+    pub is_system: Option<bool>,
+}
+
+/// `GET /helpers` — every lookup table keyed by table name. The register uses `service_branches` to
+/// name a branch; a table that is empty is `[]`, never `null`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Helpers {
+    #[serde(default)]
+    pub helpers: HashMap<String, Vec<HelperRow>>,
+}
+
+/// One row of a lookup table. `id_name` is the Indonesian label, not an identifier.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HelperRow {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub id_name: Option<String>,
+}
+
+impl Helpers {
+    /// The service branch name for an id, if the table is present.
+    pub fn service_branch(&self, id: i64) -> Option<&str> {
+        self.helpers
+            .get("service_branches")?
+            .iter()
+            .find(|row| row.id == id)
+            .map(|row| row.name.as_str())
+    }
+}

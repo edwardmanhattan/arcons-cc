@@ -124,6 +124,23 @@ pub const DESK_ACTION_H: f32 = 40.0;
 pub const DESK_AGE_W: f32 = 40.0;
 pub const DESK_MARK_W: f32 = 44.0;
 
+/// **The operations window** (#348): the register and the chain editor are one application, at the
+/// desk's window size so a capture and a real screen agree.
+pub const OPS_WINDOW: (f32, f32) = (1440.0, 900.0);
+
+/// The operations surface's air. The register is a table with a header and a filter row; the editor
+/// will use the same rhythm, so the two screens read as one application.
+pub const OPS_PAD: f32 = 24.0;
+pub const OPS_GAP: f32 = 16.0;
+/// One register row: two lines (the operation and its code), tall enough for both.
+pub const OPS_ROW_H: f32 = 52.0;
+/// The search field's width in the filter row; the two selects take the rest.
+pub const OPS_SEARCH_W: f32 = 300.0;
+/// One filter select in the register's filter row.
+pub const OPS_FILTER_W: f32 = 200.0;
+/// The detail page's label column, so its values share one baseline.
+pub const OPS_FACT_LABEL_W: f32 = 160.0;
+
 /// Below this the picture stops being readable at wall distance, so the window refuses to shrink.
 pub const MIN_WINDOW: (f32, f32) = (640.0, 360.0);
 

@@ -16,9 +16,9 @@
     <p class="eyebrow">Arcons Command Center · architecture documentation</p>
     <h1>Architecture IV: control, fleet, and files</h1>
     <p class="lede">
-      The wall has one door for every input. Local clients and remote clients use the same vocabulary.
+      The wall has one entry point for every input. Local clients and remote clients use the same vocabulary.
       One queue holds their requests. The view loop applies them in arrival order. This page shows the
-      door, the carriers, the viewer, the relay, and the files the wall writes.
+      entry point, the carriers, the viewer, the relay, and the files the wall writes.
     </p>
     <p class="meta">
       Code: <code>src/control/</code>, <code>src/control/sessions.rs</code>,
@@ -32,6 +32,7 @@
       <a href="picture.html">Picture</a>
       <a href="control.html" aria-current="page">Control</a>
       <a href="verification.html">Verification</a>
+      <a href="../deployment/index.html">Deployment</a>
     </nav>
   </div>
 </header>
@@ -39,15 +40,15 @@
 <main class="wrap">
 
 <section id="door">
-  <h2>One door for every input</h2>
+  <h2>One entry point for every input</h2>
   <p>
     A pointer event, a key, a command-line client, a phone, and a scene script all end at the same
-    function. The function is <code>control::apply</code>. It takes an <code>Intent</code> and a
+    function. The function is <code>State::apply</code>. It takes an <code>Intent</code> and a
     <code>State</code>. It returns one of three results: a change, a pairing, or a refusal.
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/control.rs</strong> · the intent vocabulary, shortened</figcaption>
+    <figcaption><strong>src/verb.rs</strong> · the intent vocabulary, shortened</figcaption>
     <pre><code>pub enum Intent {
     FocusPane(ViewId),
     ClosePane(ViewId),
@@ -72,32 +73,44 @@
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/control.rs</strong> · <code>apply_by</code>, the one door</figcaption>
-    <pre><code>pub fn apply_by(
+    <figcaption><strong>src/ui/door.rs</strong> · the entry point, and one verb (shortened)</figcaption>
+    <pre><code>impl State {
+    pub fn apply(&amp;mut self, intent: Intent) -&gt; Result&lt;Applied, Refused&gt; {
+        self.apply_as(intent, None)
+    }
+
+    pub fn apply_as(
+        &amp;mut self,
+        intent: Intent,
+        hand: Option&lt;Origin&gt;,
+    ) -&gt; Result&lt;Applied, Refused&gt; {
+        // A viewer does not change the authority's wall. It asks, and reports changed: false.
+        if asked_the_authority(self, &amp;intent) {
+            return Ok(Applied::Changed(Changed(false)));
+        }
+        let applied = self.settle(intent, hand)?;
+        if applied.changed() {
+            self.layout_dirty = true;
+        }
+        Ok(applied)
+    }
+}
+
+fn settle_by(
     state: &amp;mut State,
     intent: Intent,
-    hand: Option&lt;crate::ui::Origin&gt;,
+    hand: Option&lt;Origin&gt;,
 ) -&gt; Result&lt;Applied, Refused&gt; {
-    // A viewer does not change the authority's wall. It asks, and reports changed: false.
-    if asked_the_authority(state, &amp;intent) {
-        return Ok(Applied::Changed(Changed(false)));
-    }
     let changed = match intent {
-        Intent::FocusPane(pane) =&gt; {
-            if state.pane(pane).is_none() {
-                return Err(Refused("no such pane"));
-            }
-            state.focus_pane(pane)
-        }
         Intent::ClosePane(pane) =&gt; {
             if state.pane(pane).is_none() {
                 return Err(Refused("no such pane"));
             }
-            // The same predicate the menu row is built from. The control and the action cannot disagree.
+            // The same predicate the menu row is built from.
             if !state.can_close(pane) {
                 return Err(Refused(LAST_PANE));
             }
-            ui::close_from_menu(state, pane)
+            super::close_from_menu(state, pane)
         }
         // ... every other verb
     };
@@ -141,31 +154,22 @@
     </figcaption>
     <details class="source">
       <summary>Diagram source</summary>
-      <pre id="control-path-source">flowchart TB
-  CTL["arcons-cc ctl"]
-  PHONE["phone"]
-  RELAY["relay service"]
+      <pre id="control-path-source">flowchart LR
+  CLIENT["ctl or phone"]
+  CARRIER["carrier&lt;br/&gt;unix socket or relay"]
+  SESSION["session loop&lt;br/&gt;parse and answer"]
+  QUEUE["Queue&lt;br/&gt;one channel"]
+  POLL["poll&lt;br/&gt;between frames"]
+  ANSWER["State::answer"]
+  APPLY["State::apply"]
+  STATE["State"]
 
-  subgraph Wall["wall process"]
-    SOCK["Unix listener&lt;br/&gt;mode 0600 socket"]
-    CARRIER["Relay carrier&lt;br/&gt;outbound"]
-    SESSION["Session loop&lt;br/&gt;parse and answer"]
-    QUEUE["Queue&lt;br/&gt;one channel"]
-    POLL["poll&lt;br/&gt;between frames"]
-    SERVE["authority::serve"]
-    APPLY["control::apply"]
-    STATE["State"]
-  end
-
-  CTL --&gt;|"JSON line"| SOCK
-  PHONE --&gt;|"JSON line"| RELAY
-  RELAY --&gt;|"JSON line"| CARRIER
-  SOCK --&gt; SESSION
+  CLIENT --&gt;|"JSON line"| CARRIER
   CARRIER --&gt; SESSION
   SESSION --&gt;|"Job::Request"| QUEUE
   QUEUE --&gt;|"try_recv"| POLL
-  POLL --&gt; SERVE
-  SERVE --&gt; APPLY
+  POLL --&gt; ANSWER
+  ANSWER --&gt; APPLY
   APPLY --&gt; STATE
   STATE --&gt;|"Answer"| POLL
   POLL --&gt;|"Job::answer"| SESSION</pre>
@@ -254,7 +258,7 @@ impl Job {
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/control/wire.rs</strong> · the version and the one-of-three rule</figcaption>
+    <figcaption><strong>src/control/wire.rs</strong> · the version and the one-of-three rule (shortened)</figcaption>
     <pre><code>match object.get("v").and_then(Value::as_u64) {
     Some(v) if v == u64::from(PROTOCOL) =&gt; {}
     Some(_) =&gt; return Err(Refused("unsupported protocol version")),
@@ -339,24 +343,24 @@ match (
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/control/authority.rs</strong> · the four requests, and one answer</figcaption>
-    <pre><code>pub fn answer(
-    state: &amp;mut State,
-    request: &amp;Request,
-    hand: Option&lt;crate::ui::Origin&gt;,
-) -&gt; (Answer, bool) {
+    <figcaption><strong>src/ui/door.rs</strong> · the four requests, and one answer (shortened)</figcaption>
+    <pre><code>pub fn answer_request(
+    &amp;mut self,
+    request: &amp;wire::Request,
+    hand: Option&lt;Origin&gt;,
+) -&gt; (wire::Answer, bool) {
     match request {
-        Request::Intent(intent) =&gt; match crate::control::apply_by(state, intent.clone(), hand) {
+        wire::Request::Intent(intent) =&gt; match self.apply_as(intent.clone(), hand) {
             Ok(Applied::Changed(changed)) =&gt; {
                 let moved = changed.0;
-                (Answer::Changed(Ok(changed)), moved)
+                (wire::Answer::Changed(Ok(changed)), moved)
             }
-            Ok(Applied::Paired(paired)) =&gt; (Answer::Paired(paired), true),
-            Err(why) =&gt; (Answer::Changed(Err(why)), false),
+            Ok(Applied::Paired(paired)) =&gt; (wire::Answer::Paired(paired), true),
+            Err(why) =&gt; (wire::Answer::Changed(Err(why)), false),
         },
-        Request::Wall =&gt; (Answer::Wall(crate::control::projection::versioned(state)), false),
-        Request::Watch(watch) =&gt; (Answer::Watching(*watch), false),
-        Request::Scene =&gt; (Answer::Scene(Box::new(state.scene())), false),
+        wire::Request::Wall =&gt; (wire::Answer::Wall(super::projection::versioned(self)), false),
+        wire::Request::Watch(watch) =&gt; (wire::Answer::Watching(*watch), false),
+        wire::Request::Scene =&gt; (wire::Answer::Scene(Box::new(self.scene())), false),
     }
 }</code></pre>
   </figure>
@@ -432,7 +436,7 @@ match (
 <section id="files">
   <h2>What the wall remembers</h2>
   <p>
-    The wall writes four files. Each file has one owner and one job. No file holds a secret except the
+    The wall uses five files. Each file has one owner and one job. No file holds a secret except the
     credential file, and that file is mode <code>0600</code>.
   </p>
 
@@ -563,10 +567,12 @@ pub mod ui;</code></pre>
 <section id="check">
   <h2>How to check this page</h2>
   <ul>
-    <li>Read <code>src/control.rs</code>: <code>Intent</code>, <code>RefusalKind</code>, <code>apply_by</code>.</li>
+    <li>Read <code>src/verb.rs</code>: <code>Intent</code> and the shared names.</li>
+    <li>Read <code>src/ui/door.rs</code>: <code>State::apply</code> and <code>answer_request</code>.</li>
+    <li>Read <code>src/control.rs</code>: <code>Applied</code>, <code>Refused</code>, and <code>RefusalKind</code>.</li>
     <li>Read <code>src/control/sessions.rs</code>: <code>Queue</code>.</li>
     <li>Read <code>src/control/server.rs</code>: <code>Job</code> and <code>serve_session</code>.</li>
-    <li>Read <code>src/control/authority.rs</code>: <code>Role</code> and <code>answer</code>.</li>
+    <li>Read <code>src/control/authority.rs</code>: <code>Role</code> and <code>Session</code>.</li>
     <li>Run <code>cargo test control::</code> and <code>cargo test config::layout</code>.</li>
     <li>Run <code>scripts/conformance.sh fixtures/control/session.jsonl</code>.</li>
   </ul>

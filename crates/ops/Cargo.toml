@@ -1,0 +1,24 @@
+[package]
+name = "ops"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Arcons Operations — the chain-of-command editor for Minos operations"
+# Proprietary, like the wall and the desk: no `license` field and no root `LICENSE`.
+# See README and THIRD-PARTY-NOTICES.
+
+[dependencies]
+# The wire's shape. Both are already in the graph for the wall and the desk, at the same versions, so
+# the ops app adds nothing new to `THIRD-PARTY-NOTICES.md`.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The ops client's read path (#348): blocking, on a worker, with the system's own TLS roots. Already
+# in the graph for the desk's write path.
+reqwest = { version = "0.13", features = ["blocking", "json", "rustls", "webpki-roots"], default-features = false }
+# The renderer, pinned by rev in `[workspace.dependencies]`, like the wall's and the desk's.
+rune = { workspace = true }
+# The components the register and later the editor use. The kit is already a workspace dependency.
+rune-kit = { workspace = true }
+# The wall's tokens and only the wall's. The ops app reads sizes and colours rather than keeping a
+# second palette (#348, ADR-0010).
+arcons-cc = { path = "../.." }

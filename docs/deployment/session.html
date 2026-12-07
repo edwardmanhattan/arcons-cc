@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcons CC deployment — desktop sessions and greetd</title>
+<meta name="description" content="Ways to start Arcons Command Center inside a Debian desktop session: autologin with a systemd user unit, greetd with cage, sway, and X11. ASD-STE100 wording. Mermaid diagrams rendered with Pele.">
+<link rel="stylesheet" href="../architecture/style.css">
+<script src="https://cdn.jsdelivr.net/npm/pele@1/dist/pele.global.js" defer></script>
+<script src="../architecture/diagram.js" defer></script>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="wrap">
+    <p class="eyebrow">Arcons Command Center · deployment documentation</p>
+    <h1>Deployment III: desktop sessions and greetd</h1>
+    <p class="lede">
+      Use this page when Debian already has a desktop, or when a display manager must own the session.
+      The wall runs as a systemd user service, or as the session command of greetd.
+    </p>
+    <p class="meta">
+      The user-unit path follows <code>docs/runbook.md</code> §5. The repository verifies Wayland on
+      Hyprland. It does not verify X11. Diagrams rendered with
+      <a href="https://github.com/obsidianmd/pele">Pele</a>.
+    </p>
+    <nav class="doc-nav" aria-label="Deployment pages">
+      <a href="index.html">Overview</a>
+      <a href="kiosk.html">Kiosk</a>
+      <a href="session.html" aria-current="page">Desktop session</a>
+      <a href="fleet.html">Fleet and operations</a>
+      <a href="nix.html">Nix</a>
+      <a href="../architecture/index.html">Architecture</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="paths">
+  <h2>The four session paths</h2>
+  <p>
+    A session path answers one question: who starts the compositor? In a desktop, the display manager
+    starts it. With greetd, greetd starts it. With cage, systemd starts it. With sway, the compositor
+    starts the wall.
+  </p>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>Who starts what</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="session-paths" role="img" aria-label="Four session paths: desktop autologin with a user unit, greetd with cage, sway autostart, and X11 with xinit."></div>
+    <figcaption>
+      All four paths end at the same binary. The difference is the owner of the session and the
+      environment the binary receives.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="session-paths-source">flowchart TB
+  D["Debian boot"] --&gt; DM{"Who owns the session?"}
+  DM --&gt;|"desktop display manager"| G["GDM, SDDM, or LightDM&lt;br/&gt;autologin as wall"]
+  DM --&gt;|"greetd"| T["greetd&lt;br/&gt;default_session"]
+  DM --&gt;|"sway or labwc"| W["the compositor session"]
+  DM --&gt;|"xinit"| X["X11 server on tty1"]
+
+  G --&gt; U["systemd --user&lt;br/&gt;arcons-cc.service"]
+  T --&gt; S["wrapper script&lt;br/&gt;self-check, then cage"]
+  W --&gt; E["exec arcons-cc"]
+  X --&gt; R["arcons-cc as the X client"]
+
+  U --&gt; A["arcons-cc"]
+  S --&gt; A
+  E --&gt; A
+  R --&gt; A</pre>
+    </details>
+  </figure>
+</section>
+
+<section id="user-unit">
+  <h2>Option C: desktop autologin and a user unit</h2>
+  <p>
+    This option keeps the desktop. The display manager logs user <code>wall</code> in without a
+    password. The user session reaches <code>graphical-session.target</code>. systemd starts the wall as
+    a user service.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>/home/wall/.config/systemd/user/arcons-cc.service</strong></figcaption>
+    <pre><code>[Unit]
+Description=Arcons Command Center
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStartPre=/opt/arcons-cc/target/release/arcons-cc --self-check
+ExecStart=/opt/arcons-cc/target/release/arcons-cc \
+  --fullscreen --no-decorations \
+  --log-file %h/.local/state/arcons-cc/wall.log
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
+
+[Install]
+WantedBy=graphical-session.target</code></pre>
+  </figure>
+
+  <figure class="code">
+    <figcaption><strong>as wall</strong> · enable the user unit</figcaption>
+    <pre><code>systemctl --user daemon-reload
+systemctl --user enable --now arcons-cc.service
+systemctl --user status arcons-cc.service
+journalctl --user -u arcons-cc.service -f</code></pre>
+  </figure>
+
+  <h3>The environment problem</h3>
+  <p>
+    A user service does not always receive <code>WAYLAND_DISPLAY</code>. The compositor must put it in
+    the user manager's environment. Check it after login:
+  </p>
+  <figure class="code">
+    <figcaption><strong>as wall, inside the graphical session</strong></figcaption>
+    <pre><code>systemctl --user show-environment | grep -E 'WAYLAND_DISPLAY|DISPLAY|XDG_RUNTIME_DIR'</code></pre>
+  </figure>
+  <p>
+    If <code>WAYLAND_DISPLAY</code> is absent, import it from the compositor's startup. The exact file
+    depends on the desktop. For a small custom session, add this line before the wall starts:
+  </p>
+  <pre><code>systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP</code></pre>
+  <p>
+    A unit that starts before the import has no display. A unit that starts without
+    <code>XDG_RUNTIME_DIR</code> cannot find the control socket either. Both are session facts, not
+    application settings.
+  </p>
+
+  <h3>Turn on autologin</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>display manager</th><th>file</th><th>setting</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>GDM</td>
+          <td><code>/etc/gdm3/daemon.conf</code></td>
+          <td><code>[daemon]</code> · <code>AutomaticLoginEnable=true</code> · <code>AutomaticLogin=wall</code></td>
+        </tr>
+        <tr>
+          <td>SDDM</td>
+          <td><code>/etc/sddm.conf.d/autologin.conf</code></td>
+          <td><code>[Autologin]</code> · <code>User=wall</code> · <code>Session=…</code></td>
+        </tr>
+        <tr>
+          <td>LightDM</td>
+          <td><code>/etc/lightdm/lightdm.conf.d/50-autologin.conf</code></td>
+          <td><code>[Seat:*]</code> · <code>autologin-user=wall</code> · <code>autologin-user-timeout=0</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Restart the display manager or reboot. The wall starts when the desktop session starts. A logout
+    stops the wall, because the user session ends.
+  </p>
+
+  <div class="callout warn">
+    <span class="label">The desktop owns the screen</span>
+    <p>
+      A desktop can draw panels, notifications, and lock screens over the wall. If the wall must be the
+      only picture, use the kiosk architecture. A desktop session is the right choice only when the
+      machine must also be a desktop.
+    </p>
+  </div>
+</section>
+
+<section id="greetd">
+  <h2>Option B: greetd with cage</h2>
+  <p>
+    greetd is a display manager with a small job. It opens a session and starts one command. That command
+    can be cage. The result is a kiosk with a standard session manager in front.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>root</strong> · install greetd</figcaption>
+    <pre><code>apt install -y greetd
+systemctl disable --now getty@tty1.service
+systemctl enable --now greetd.service</code></pre>
+  </figure>
+
+  <p>
+    Use a wrapper. The wrapper runs the self-check and then replaces itself with cage. A failed check
+    exits before any window opens.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>/usr/local/bin/arcons-cc-kiosk</strong> · mode 0755</figcaption>
+    <pre><code>#!/bin/sh
+set -u
+
+while :; do
+  if /opt/arcons-cc/target/release/arcons-cc --self-check; then
+    /usr/bin/cage -- /opt/arcons-cc/target/release/arcons-cc \
+      --fullscreen --no-decorations \
+      --log-file /home/wall/.local/state/arcons-cc/wall.log
+  fi
+  sleep 15
+done</code></pre>
+  </figure>
+
+  <figure class="code">
+    <figcaption><strong>/etc/greetd/config.toml</strong></figcaption>
+    <pre><code>[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/local/bin/arcons-cc-kiosk"
+user = "wall"</code></pre>
+  </figure>
+
+  <p>
+    greetd opens a PAM session for <code>wall</code>. That session gives the seat to cage. The wrapper
+    runs as <code>wall</code>, so the credential and the layout belong to the same user as the kiosk
+    architecture.
+  </p>
+
+  <div class="callout">
+    <span class="label">greetd and the unit file</span>
+    <p>
+      With greetd, do not enable <code>arcons-cc.service</code>. greetd starts the wrapper. A second unit
+      would start a second wall on the same seat. Disable the unit if you change from option A.
+    </p>
+  </div>
+</section>
+
+<section id="sway">
+  <h2>Option D: sway or labwc</h2>
+  <p>
+    A tiling compositor is the right choice when the machine has several outputs or needs window rules.
+    The compositor starts the wall with an <code>exec</code> line. The wall is one window with a
+    fullscreen rule.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>/home/wall/.config/sway/config</strong> · the part that matters</figcaption>
+    <pre><code>output * bg #000000 solid_color
+output HDMI-A-1 position 0 0
+output DP-1 position 1920 0
+
+for_window [app_id="arcons-cc"] fullscreen enable
+exec /opt/arcons-cc/target/release/arcons-cc \
+  --fullscreen --no-decorations \
+  --log-file /home/wall/.local/state/arcons-cc/wall.log</code></pre>
+  </figure>
+
+  <p>
+    The app's window title is constant (<code>Arcons Command Center</code>). Sway can match the
+    <code>app_id</code>, but two instances of the same app have the same id. A second instance needs a
+    workspace or output rule that the operator can see and change. Do not rely on two identical
+    fullscreen windows to land on two different outputs without a test.
+  </p>
+
+  <p>
+    Start sway as the session command from greetd, or as the main process of a system unit with
+    <code>PAMName=login</code>. The user unit path is not enough on a base Debian machine, because no
+    desktop starts <code>graphical-session.target</code>.
+  </p>
+
+  <p>
+    Hyprland is the compositor the repository measured. A user unit or an autostart line starts the
+    wall, and a window rule can pin it to an output. Weston's kiosk shell is another small option.
+    Nobody measured Weston on this project; test it before a deployment.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>compositor</th><th>best for</th><th>cost</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>cage</code></td><td>one application, one output</td><td>smallest; no window management</td></tr>
+        <tr><td><code>sway</code></td><td>several outputs and tiling rules</td><td>a configuration file and a session</td></tr>
+        <tr><td><code>labwc</code></td><td>a small stacking compositor</td><td>Openbox-style XML configuration</td></tr>
+        <tr><td>a full desktop</td><td>the machine is also a workstation</td><td>panels, notifications, and a login manager</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="x11">
+  <h2>Option E: X11 and xinit</h2>
+  <p>
+    X11 is possible. The application maps <code>--fullscreen</code> and <code>--no-decorations</code> to
+    winit requests for both backends. The repository has no X11 session on the build machine, so this
+    path is documented but not verified here.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>/etc/systemd/system/arcons-cc-x11.service</strong> · not verified</figcaption>
+    <pre><code>[Unit]
+Description=Arcons Command Center on X11
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=wall
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+ExecStartPre=/opt/arcons-cc/target/release/arcons-cc --self-check
+ExecStart=/usr/bin/xinit /opt/arcons-cc/target/release/arcons-cc \
+  --fullscreen --no-decorations -- :0 vt1
+Restart=always
+RestartSec=15
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+  </figure>
+
+  <p>
+    Install <code>xserver-xorg xinit</code>. Expect the same GPU and credential requirements. X11 uses
+    a different display path, so the map's GPU selection can differ from Wayland.
+  </p>
+</section>
+
+<section id="compare">
+  <h2>Compare the session paths</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>path</th><th>display owner</th><th>app starter</th><th>multi-output</th><th>verified here</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>cage + system unit</td><td>cage</td><td>systemd</td><td>limited</td><td>Wayland family; the app is verified on Hyprland</td></tr>
+        <tr><td>greetd + cage</td><td>greetd and cage</td><td>greetd</td><td>limited</td><td>not measured</td></tr>
+        <tr><td>desktop autologin + user unit</td><td>the desktop</td><td>the user session</td><td>the desktop's rules</td><td>the user unit is in the runbook</td></tr>
+        <tr><td>sway or labwc</td><td>the compositor</td><td>the compositor</td><td>yes, with rules</td><td>not measured</td></tr>
+        <tr><td>X11 + xinit</td><td>Xorg</td><td>systemd</td><td>Xinerama or RandR</td><td>not verified</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="failures">
+  <h2>When a session path fails</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>symptom</th><th>cause</th><th>check</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>user unit is <code>inactive</code></td><td>the user manager did not reach <code>graphical-session.target</code></td><td><code>systemctl --user status graphical-session.target</code></td></tr>
+        <tr><td><code>cannot open a window</code></td><td><code>WAYLAND_DISPLAY</code> or <code>DISPLAY</code> is absent</td><td><code>systemctl --user show-environment</code></td></tr>
+        <tr><td>the wall starts, then stops</td><td>the desktop session ended</td><td><code>loginctl list-sessions</code>; <code>journalctl --user -u arcons-cc</code></td></tr>
+        <tr><td>greetd restarts the wrapper</td><td>the self-check failed</td><td><code>journalctl -u greetd</code>; run the wrapper by hand</td></tr>
+        <tr><td>two walls fight for the seat</td><td>the old unit is still enabled</td><td><code>systemctl status arcons-cc</code>; <code>systemctl --user status arcons-cc</code></td></tr>
+        <tr><td>the desktop draws over the wall</td><td>the desktop owns the screen</td><td>use cage or a fullscreen compositor rule</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>
+      This page uses ASD-STE100 wording. The sentences are short. The verbs are active. The terms are
+      the project's terms.
+    </p>
+    <p>
+      The diagrams are rendered with <a href="https://github.com/obsidianmd/pele">Pele</a> (MIT), loaded
+      from jsDelivr. If Pele does not load, open “Diagram source” below each diagram.
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>

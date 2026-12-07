@@ -29,6 +29,7 @@
       <a href="picture.html">Picture</a>
       <a href="control.html">Control</a>
       <a href="verification.html">Verification</a>
+      <a href="../deployment/index.html">Deployment</a>
     </nav>
   </div>
 </header>
@@ -234,7 +235,7 @@
         <tr><td><span class="badge">INV-05</span></td><td>Travel is a drawing value. It never changes a fix.</td><td><code>units::motion</code></td></tr>
         <tr><td><span class="badge">INV-06</span></td><td>Age does not decrease unless a new fix arrives.</td><td><code>UnitView::age_seconds</code></td></tr>
         <tr><td><span class="badge">INV-07</span></td><td>Every refusal code has one action. No catch-all.</td><td><code>live::Refusal</code>, <code>control::RefusalKind</code></td></tr>
-        <tr><td><span class="badge">INV-08</span></td><td>No log, error, or panic contains a secret.</td><td><code>config::Secret</code>, all error types</td></tr>
+        <tr><td><span class="badge">INV-08</span></td><td>No log, error, or panic contains a secret.</td><td><code>minos::Secret</code>, all error types</td></tr>
         <tr><td><span class="badge">INV-09</span></td><td>After a reconnect, no marker is current until a picture read completes.</td><td><code>live::Trust</code>, <code>Link::Unproven</code></td></tr>
         <tr><td><span class="badge">INV-10</span></td><td>One card for one pane. The card stays in the window.</td><td><code>PaneView</code>, <code>ui::card</code></td></tr>
         <tr><td><span class="badge">INV-11</span></td><td>Same fixture, scene, and virtual clock give the same PNG.</td><td><code>scene</code>, <code>capture.sh</code></td></tr>
@@ -262,13 +263,18 @@
       <tbody>
         <tr><td><code>src/main.rs</code></td><td>Flags, start order, exit codes, the ctl client.</td><td>none</td></tr>
         <tr><td><code>src/lib.rs</code></td><td>The library. The module list is the architecture.</td><td>none</td></tr>
-        <tr><td><code>src/config/</code></td><td><code>config.toml</code>, credential, settings, layout, devices, self-check.</td><td>no</td></tr>
+        <tr><td><code>src/config/</code></td><td><code>config.toml</code>, credential, settings, layout, devices.</td><td>no</td></tr>
+        <tr><td><code>src/minos.rs</code></td><td>The Minos endpoint and the credential. <code>Secret</code> redacts itself.</td><td>no</td></tr>
+        <tr><td><code>src/selfcheck.rs</code></td><td><code>--self-check</code>: config, credential, login, REST, socket, seed. Exit 0–6.</td><td>no</td></tr>
+        <tr><td><code>src/tokens.rs</code></td><td>The palette and metrics. The only file that names a colour or a size.</td><td>no</td></tr>
+        <tr><td><code>src/verb.rs</code></td><td>The shared vocabulary: <code>Intent</code>, <code>PaneContent</code>, <code>Edge</code>, <code>ViewId</code>, <code>Origin</code>.</td><td>no</td></tr>
+        <tr><td><code>src/corpus.rs</code></td><td>The control corpus: <code>--record</code> and <code>--conformance</code>.</td><td>no</td></tr>
         <tr><td><code>src/data/</code></td><td>The Minos REST client and its typed values.</td><td>one reads thread</td></tr>
         <tr><td><code>src/live/</code></td><td>The Centrifugo actor, refusals, backoff, trust.</td><td>one socket thread</td></tr>
         <tr><td><code>src/units/</code></td><td><code>Unit</code>, <code>Fix</code>, <code>UnitView</code>, <code>Picture</code>, motion, card.</td><td>no</td></tr>
         <tr><td><code>src/map/</code></td><td>Geometry with no engine, and the MapLibre thread.</td><td>one thread per map pane</td></tr>
-        <tr><td><code>src/ui/</code></td><td><code>State</code>, the view, panes, tree, newsroom, tokens.</td><td>the view loop</td></tr>
-        <tr><td><code>src/control/</code></td><td>Intents, the unix socket, the relay, the viewer, pairing.</td><td>one listener and one relay carrier</td></tr>
+        <tr><td><code>src/ui/</code></td><td><code>State</code>, the view, <code>door.rs</code>, panes, tree, newsroom, pairing.</td><td>the view loop</td></tr>
+        <tr><td><code>src/control/</code></td><td>The unix socket, the relay, the viewer, the wire.</td><td>one listener, one relay carrier, and a viewer session</td></tr>
         <tr><td><code>src/scene.rs</code></td><td>The named headless states and their wire fixtures.</td><td>none</td></tr>
         <tr><td><code>src/verify.rs</code></td><td>Pixel and structure assertions for a capture.</td><td>none</td></tr>
         <tr><td><code>src/platform.rs</code></td><td>The log, signals, the start clock, the quit deadline.</td><td>signal and timer</td></tr>
@@ -290,7 +296,7 @@
   </p>
 
   <figure class="code">
-    <figcaption><strong>src/lib.rs</strong> · the module list and its two rules</figcaption>
+    <figcaption><strong>src/lib.rs</strong> · the module list and its two rules (shortened)</figcaption>
     <pre><code>//! Two rules shape the module list, and neither is negotiable:
 //!
 //! - **The UI thread never blocks.** Reads (`data`), the socket (`live`) and the map (`map`) each
@@ -299,20 +305,25 @@
 //!
 //! pub mod config;
 //! pub mod control;
+//! pub mod corpus;
 //! pub mod data;
 //! pub mod live;
 //! pub mod map;
+//! pub mod minos;
 //! pub mod platform;
 //! pub mod scene;
+//! pub mod selfcheck;
+//! pub mod tokens;
 //! pub mod ui;
 //! pub mod units;
+//! pub mod verb;
 //! pub mod verify;</code></pre>
   </figure>
 
   <p>
     The list is not a layer diagram. <code>data</code> does not call <code>ui</code>.
     <code>ui</code> reads <code>units</code>. <code>live</code> and <code>data</code> send values to
-    <code>ui</code>. <code>control</code> changes <code>ui::State</code> through one function. This
+    <code>ui</code>. <code>ui::State::apply</code> is the one entry point that changes the wall. This
     direction keeps the view loop free of network and engine work.
   </p>
 </section>

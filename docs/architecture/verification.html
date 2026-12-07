@@ -16,7 +16,7 @@
     <p class="eyebrow">Arcons Command Center · architecture documentation</p>
     <h1>Architecture V: scenes, captures, and the gate</h1>
     <p class="lede">
-      The wall is a picture. A picture needs a witness. This page shows how the repository turns a
+      The wall draws a picture. The repository must prove the picture. This page shows how it turns a
       named state into pixels, compares the pixels, asks geometry questions, and decides that a ticket
       is done with one command.
     </p>
@@ -31,6 +31,7 @@
       <a href="picture.html">Picture</a>
       <a href="control.html">Control</a>
       <a href="verification.html" aria-current="page">Verification</a>
+      <a href="../deployment/index.html">Deployment</a>
     </nav>
   </div>
 </header>
@@ -142,7 +143,7 @@ fn stale(state: &amp;mut State) {
 </section>
 
 <section id="capture">
-  <h2>A capture is a witness</h2>
+  <h2>A capture is evidence</h2>
   <p>
     A capture renders one scene to a PNG with no window. The flags are written in
     <code>scripts/capture.sh</code> and nowhere else. CI and a human use the same flags.
@@ -244,7 +245,7 @@ pub const DEFAULT_BOUNDS: Bounds = Bounds::new(2, 200, 600);</code></pre>
   <h2>Pixel and structure assertions</h2>
   <p>
     An assertion reads a PNG and asks a question with a number. The colours come from
-    <code>ui::tokens</code>. The geometry comes from <code>map::geometry::project</code>. An assertion
+    <code>tokens</code>. The geometry comes from <code>map::geometry::project</code>. An assertion
     cannot outlive the palette or the projection that it describes.
   </p>
 
@@ -352,7 +353,8 @@ pub const DEFAULT_BOUNDS: Bounds = Bounds::new(2, 200, 600);</code></pre>
   <p>
     The map exception is real. The gate cannot build MapLibre's C++ on every machine, so the
     <code>map</code> jobs are the only proof that the map-gated code compiles. A red
-    <code>map (macos-latest)</code> is a red pull request. <code>#152</code> is the reason: a field
+    <code>map (macos-latest)</code> is a red pull request. The Windows job stays advisory until
+    upstream ships a self-contained core. <code>#152</code> is the reason for the macOS rule: a field
     became a method, four map-gated sites were left behind, and the feature did not compile for five
     merges while the gate was green.
   </p>
@@ -374,7 +376,7 @@ pub const DEFAULT_BOUNDS: Bounds = Bounds::new(2, 200, 600);</code></pre>
         <tr><td>two runs differ</td><td>the renderer is nondeterministic</td><td><code>out/NAME.first.png</code> and <code>out/NAME.png</code></td></tr>
         <tr><td>golden bounds fail</td><td>a real picture change, or a new rasteriser</td><td><code>fixtures/golden/NAME.png</code> and the diff count</td></tr>
         <tr><td>assertion fails with a projection</td><td>a marker is not where the camera says</td><td><code>map::geometry::project</code> and the pane's frame</td></tr>
-        <tr><td>assertion fails with a token</td><td>a colour or size left <code>ui::tokens</code></td><td><code>src/ui/tokens.rs</code></td></tr>
+        <tr><td>assertion fails with a token</td><td>a colour or size left <code>tokens</code></td><td><code>src/tokens.rs</code></td></tr>
         <tr><td><code>invariant_coverage</code></td><td>an invariant has no test, or an IOU is stale</td><td><code>tests/invariant_coverage.rs</code> and <code>docs/invariants.md</code></td></tr>
         <tr><td><code>doc_claims</code></td><td>a document and the code disagree</td><td>the message names the claim and the file</td></tr>
       </tbody>

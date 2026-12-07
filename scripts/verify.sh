@@ -159,6 +159,29 @@ else
   skip "desk captures" "scripts/capture-desk.sh missing"
 fi
 
+# The operations app's scenes (#348). The same claim as the desk's: every scene renders, two runs
+# agree byte for byte, and the capture matches fixtures/golden/ops/ within the bounds `ops::scene`
+# states. It is a separate step because the binary is separate and its scene list is its own.
+if [ "$FAST" -eq 1 ]; then
+  skip "ops captures" "--fast"
+elif have scripts/capture-ops.sh; then
+  run_ops_scenes() {
+    local ok=0
+    cargo build -q -p ops || return 1
+    local ops
+    ops="$(scripts/bin-path.sh ops ops)" || return 1
+    local scenes="${OPS_SCENES:-$("$ops" --scenes | paste -sd, -)}"
+    [ -n "$scenes" ] || { echo "  the ops app listed no scenes"; return 1; }
+    for scene in ${scenes//,/ }; do
+      scripts/capture-ops.sh "$scene" || ok=1
+    done
+    return $ok
+  }
+  step "ops captures" run_ops_scenes
+else
+  skip "ops captures" "scripts/capture-ops.sh missing"
+fi
+
 # ---------------------------------------------------------------------------
 # 4. Budgets. Numbers, not vibes. Named as tests that print the measured value — and `--nocapture` puts
 # that number in CI's log, because a budget whose measurement is only visible on failure cannot be audited

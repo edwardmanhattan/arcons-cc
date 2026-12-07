@@ -1,0 +1,77 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": [
+    {
+      "id": 1,
+      "name": "Operasi Laut Natuna",
+      "code_name": "NATUNA-26",
+      "id_operation_type": 1,
+      "operation_type_name": "Joint",
+      "state": "planning",
+      "id_service_branch": null,
+      "map_tag": "Natuna",
+      "time_start": "2026-12-03T11:00:00+07:00",
+      "time_end": "2026-12-05T11:00:00+07:00"
+    },
+    {
+      "id": 2,
+      "name": "Operasi Ambalat",
+      "code_name": "AMBALAT-26",
+      "id_operation_type": 2,
+      "operation_type_name": "Joint",
+      "state": "preparation",
+      "id_service_branch": null,
+      "map_tag": "Ambalat",
+      "time_start": "2026-12-10T08:00:00+07:00",
+      "time_end": "2026-12-12T18:00:00+07:00"
+    },
+    {
+      "id": 3,
+      "name": "Operasi Natuna Sea",
+      "code_name": "NATSEA-26",
+      "id_operation_type": 3,
+      "operation_type_name": "Joint",
+      "state": "execution",
+      "id_service_branch": 1,
+      "map_tag": "Natuna Sea",
+      "time_start": "2026-11-28T06:00:00+07:00",
+      "time_end": "2026-11-30T20:00:00+07:00"
+    },
+    {
+      "id": 4,
+      "name": "Operasi Sulawesi",
+      "code_name": "SULAWESI-26",
+      "id_operation_type": 4,
+      "operation_type_name": "Joint",
+      "state": "planning",
+      "id_service_branch": 1,
+      "map_tag": "Sulawesi",
+      "time_start": "2026-12-15T07:00:00+07:00",
+      "time_end": "2026-12-17T17:00:00+07:00"
+    },
+    {
+      "id": 5,
+      "name": "Operasi Maluku",
+      "code_name": "MALUKU-26",
+      "id_operation_type": 5,
+      "operation_type_name": "Joint",
+      "state": "closure",
+      "id_service_branch": null,
+      "map_tag": "Maluku",
+      "time_start": "2026-11-02T06:00:00+07:00",
+      "time_end": "2026-11-04T18:00:00+07:00"
+    },
+    {
+      "id": 6,
+      "name": "Operasi Papua",
+      "code_name": "PAPUA-26",
+      "id_operation_type": 6,
+      "operation_type_name": "Joint",
+      "state": "planning",
+      "id_service_branch": 2,
+      "map_tag": "Papua",
+      "time_start": "2026-12-20T06:00:00+07:00"
+    }
+  ]
+}

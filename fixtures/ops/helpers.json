@@ -1,0 +1,13 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": {
+    "helpers": {
+      "service_branches": [
+        { "id": 1, "name": "TNI AL", "id_name": "TNI Angkatan Laut" },
+        { "id": 2, "name": "TNI AD", "id_name": "TNI Angkatan Darat" },
+        { "id": 3, "name": "TNI AU", "id_name": "TNI Angkatan Udara" }
+      ]
+    }
+  }
+}

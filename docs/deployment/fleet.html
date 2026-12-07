@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcons CC deployment — fleet and operations</title>
+<meta name="description" content="Authority and viewer layouts, multi-screen limits, updates, rollback, health checks, and credential rotation for Arcons Command Center on Debian. ASD-STE100 wording. Mermaid diagrams rendered with Pele.">
+<link rel="stylesheet" href="../architecture/style.css">
+<script src="https://cdn.jsdelivr.net/npm/pele@1/dist/pele.global.js" defer></script>
+<script src="../architecture/diagram.js" defer></script>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="wrap">
+    <p class="eyebrow">Arcons Command Center · deployment documentation</p>
+    <h1>Deployment IV: fleet and operations</h1>
+    <p class="lede">
+      One authority owns the wall's state. A viewer draws the authority's scenes. This page gives the
+      layouts that exist now, the limits, and the operations that keep a wall on a wall.
+    </p>
+    <p class="meta">
+      Code: <code>src/control/authority.rs</code>, <code>src/control/carrier.rs</code>,
+      <code>docs/adr/0006-a-fleet-of-walls.md</code>. Diagrams rendered with
+      <a href="https://github.com/obsidianmd/pele">Pele</a>.
+    </p>
+    <nav class="doc-nav" aria-label="Deployment pages">
+      <a href="index.html">Overview</a>
+      <a href="kiosk.html">Kiosk</a>
+      <a href="session.html">Desktop session</a>
+      <a href="fleet.html" aria-current="page">Fleet and operations</a>
+      <a href="nix.html">Nix</a>
+      <a href="../architecture/index.html">Architecture</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="topology">
+  <h2>One authority, several screens</h2>
+  <p>
+    A wall reads Minos and owns the arrangement. A viewer holds no Minos credential and opens no Minos
+    socket. The viewer asks the authority for a <code>Scene</code> and draws it. One authority means one
+    picture and one age on every screen.
+  </p>
+
+  <figure class="diagram-card">
+    <div class="diagram-head">
+      <h3>Current fleet topology</h3>
+      <span>Rendered with Pele</span>
+    </div>
+    <div class="diagram" id="fleet-topology" role="img" aria-label="Fleet: the authority wall reads Minos; local viewers read scenes over the control socket; the phone reaches the wall through the relay."></div>
+    <figcaption>
+      The viewer's carrier is a unix socket. A remote screen cannot be a viewer today. The phone is a
+      controller, not a display.
+    </figcaption>
+    <details class="source">
+      <summary>Diagram source</summary>
+      <pre id="fleet-topology-source">flowchart TB
+  MINOS["Minos&lt;br/&gt;REST and live-feed"]
+
+  subgraph Authority["Authority machine - one user"]
+    W["arcons-cc&lt;br/&gt;Role::Local"]
+    SOCK["control.sock&lt;br/&gt;mode 0600"]
+    V1["viewer process&lt;br/&gt;Role::Remote"]
+  end
+
+  C1["compositor 1&lt;br/&gt;screen 1"]
+  C2["compositor 2&lt;br/&gt;screen 2"]
+
+  PHONE["phone"]
+  RELAY["relay service"]
+
+  MINOS --&gt; W
+  W --&gt; SOCK
+  SOCK --&gt; V1
+  W --&gt; C1
+  V1 --&gt; C2
+  PHONE --&gt; RELAY
+  RELAY --&gt; W</pre>
+    </details>
+  </figure>
+
+  <p>
+    The diagram shows one viewer on the same machine. That is the only viewer path in this version: the
+    session uses the authority's control socket. A viewer and the authority must run as the same user,
+    because the socket is mode <code>0600</code> in that user's runtime directory.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>path</th><th>state today</th><th>limit</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>one wall on one screen</td><td>available</td><td>none</td></tr>
+        <tr><td>viewer on the same machine</td><td>available over the control socket</td><td>same user; local only</td></tr>
+        <tr><td>phone as a controller</td><td>available through the relay</td><td>it sends intents; it does not draw the wall</td></tr>
+        <tr><td>remote screen as a viewer</td><td>not available</td><td>the viewer's carrier is a unix socket</td></tr>
+        <tr><td>several machines, each a wall</td><td>possible</td><td>each machine reads Minos and holds a credential</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <span class="label">Do not invent a remote viewer</span>
+    <p>
+      A second machine cannot set <code>ARCONS_AUTHORITY</code> to a path on another machine. The path is
+      a unix socket, not a network address. A remote display needs a new carrier and a ticket. Until
+      then, use one wall per machine or wait for that ticket.
+    </p>
+  </div>
+</section>
+
+<section id="units">
+  <h2>Unit layouts</h2>
+  <p>
+    The authority uses the kiosk unit from the previous page. A viewer uses the same binary with one
+    environment variable. The viewer must run in a session that can reach the authority's socket and a
+    compositor.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>/etc/systemd/system/arcons-cc-viewer.service</strong> · same user, second seat</figcaption>
+    <pre><code>[Unit]
+Description=Arcons Command Center viewer
+After=arcons-cc.service systemd-user-sessions.service
+Requires=arcons-cc.service
+Conflicts=getty@tty2.service
+
+[Service]
+Type=simple
+User=wall
+PAMName=login
+TTYPath=/dev/tty2
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+Environment=ARCONS_AUTHORITY=socket
+WorkingDirectory=/home/wall
+
+ExecStart=/usr/bin/cage -- /opt/arcons-cc/target/release/arcons-cc \
+  --fullscreen --no-decorations \
+  --log-file /home/wall/.local/state/arcons-cc/viewer.log
+
+Restart=always
+RestartSec=15
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+  </figure>
+
+  <p>
+    <code>ARCONS_AUTHORITY=socket</code> means “the wall on this machine”. An explicit path works too.
+    The viewer prints its role in <code>--self-check</code>, so an operator can tell a wall from a
+    viewer.
+  </p>
+
+  <figure class="code">
+    <figcaption><strong>as wall</strong> · identify the role before you debug the picture</figcaption>
+    <pre><code>ARCONS_AUTHORITY=socket /opt/arcons-cc/target/release/arcons-cc --self-check
+# authority  a viewer of /run/user/1000/arcons-cc/control.sock</code></pre>
+  </figure>
+
+  <div class="callout">
+    <span class="label">Two seats, two compositors</span>
+    <p>
+      A system unit on tty2 needs its own compositor and its own active session. Two fullscreen windows
+      on one compositor are not two screens. Use one seat per output, or use a compositor with output
+      rules and one viewer per output.
+    </p>
+  </div>
+</section>
+
+<section id="updates">
+  <h2>Updates and rollback</h2>
+  <p>
+    The application is not a Debian package. An update is a new binary in the same path. Keep the build
+    tree, because the self-check reads the seed path from the build directory.
+  </p>
+
+  <ol class="steps">
+    <li>Save the current binary as <code>arcons-cc.previous</code>.</li>
+    <li>Build the new release in <code>/opt/arcons-cc</code>.</li>
+    <li>Stop the unit. The wall writes <code>layout.toml</code> before it exits.</li>
+    <li>Start the unit. The new binary is already in place.</li>
+    <li>Run <code>--self-check</code> first if the network changed.</li>
+    <li>Read the first map frame line and the control plane line in the log.</li>
+  </ol>
+
+  <figure class="code">
+    <figcaption><strong>root</strong> · update with a rollback copy</figcaption>
+    <pre><code>cd /opt/arcons-cc
+cp target/release/arcons-cc target/release/arcons-cc.previous
+scripts/build-wall.sh                 # the running wall keeps the old inode
+systemctl stop arcons-cc.service
+systemctl start arcons-cc.service
+journalctl -u arcons-cc.service -b --no-pager | tail -30</code></pre>
+  </figure>
+
+  <figure class="code">
+    <figcaption><strong>root</strong> · rollback</figcaption>
+    <pre><code>systemctl stop arcons-cc.service
+cp /opt/arcons-cc/target/release/arcons-cc.previous \
+   /opt/arcons-cc/target/release/arcons-cc
+systemctl start arcons-cc.service</code></pre>
+  </figure>
+
+  <p>
+    The layout file has a version field. A layout that the binary cannot read is a log line and the
+    default wall; it does not stop the wall. A credential rotation does not change the layout.
+  </p>
+</section>
+
+<section id="health">
+  <h2>Health checks</h2>
+  <p>
+    The application does not send <code>sd_notify</code>. systemd restarts a process that exits. It
+    cannot see a process that is alive but has stopped drawing. Use the log and the control socket for
+    that case.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>question</th><th>command</th><th>answer</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>is the unit running?</td><td><code>systemctl status arcons-cc</code></td><td><code>active (running)</code></td></tr>
+        <tr><td>did it fail at startup?</td><td><code>systemctl show -p ExecMainStatus arcons-cc</code></td><td>the self-check code, 1–6</td></tr>
+        <tr><td>is the session active?</td><td><code>loginctl show-session … -p Active</code></td><td><code>yes</code></td></tr>
+        <tr><td>is the picture live?</td><td><code>arcons-cc ctl wall</code></td><td>the wall's projection; exit 2 means no wall</td></tr>
+        <tr><td>is the process alive?</td><td><code>journalctl -u arcons-cc | grep alive</code></td><td>one line every 30 s with <code>rss_mb</code></td></tr>
+        <tr><td>is the map drawing?</td><td>the log's <code>first map frame</code> and the pane frame counters</td><td>a number, not a blank picture</td></tr>
+        <tr><td>is the credential valid?</td><td><code>arcons-cc --self-check</code></td><td>exit 0; the login row says the token lifetime</td></tr>
+        <tr><td>is the clock correct?</td><td><code>timedatectl</code></td><td><code>System clock synchronized: yes</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    A process that is alive but not drawing can still answer the control socket. If
+    <code>ctl wall</code> answers and the screen does not change, read the log's frame counter and the
+    compositor's state. That is a display problem, not a Minos problem.
+  </p>
+
+  <div class="callout warn">
+    <span class="label">No watchdog</span>
+    <p>
+      Do not set <code>WatchdogSec=</code>. The application does not send the watchdog keep-alive.
+      systemd would stop a healthy wall at the first interval. Use an external check of
+      <code>ctl wall</code> or the <code>alive</code> line if you need one.
+    </p>
+  </div>
+</section>
+
+<section id="credential">
+  <h2>Credential rotation</h2>
+  <ol class="steps">
+    <li>Issue a new refresh token for the wall account.</li>
+    <li>Write the new file with mode <code>0600</code>.</li>
+    <li>Restart the unit. The wall reads the credential once, at startup.</li>
+    <li>Run <code>--self-check</code>. Exit 0 means the token was accepted.</li>
+  </ol>
+
+  <figure class="code">
+    <figcaption><strong>as wall</strong> · replace the credential without a readable window</figcaption>
+    <pre><code>install -m 600 /dev/stdin /home/wall/.config/arcons-cc/credentials.toml &lt;&lt;'TOML'
+refresh_token = "…"
+TOML
+systemctl restart arcons-cc.service
+/opt/arcons-cc/target/release/arcons-cc --self-check; echo $?</code></pre>
+  </figure>
+
+  <p>
+    A credential file with any group or other permission bit is refused. The check happens before the
+    contents are read. If the new token is not accepted, put the old one back before you try again;
+    the refresh token rotates, so the old one may no longer work.
+  </p>
+</section>
+
+<section id="power">
+  <h2>Power, display, and network</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>item</th><th>setting</th><th>reason</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>power after a lost supply</td><td>BIOS “restore on AC power loss”</td><td>a wall returns without a hand</td></tr>
+        <tr><td>screen blanking</td><td>disable DPMS or console blanking</td><td>a dark panel is not a wall</td></tr>
+        <tr><td>network wait</td><td>enable the manager's wait-online unit</td><td><code>network-online.target</code> is only a target</td></tr>
+        <tr><td>time</td><td>NTP on</td><td>TLS and token lifetimes need a correct clock</td></tr>
+        <tr><td>private CA</td><td>install the CA in the system trust store</td><td>the socket uses the system roots, not a bundled list</td></tr>
+        <tr><td>log growth</td><td>journal rotation or <code>logrotate</code> with <code>copytruncate</code></td><td>the app keeps the log file open</td></tr>
+        <tr><td>unattended updates</td><td>a maintenance window</td><td>a restart replaces the picture with a black screen for a moment</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    The map's tile seed is embedded and offline. A network outage does not remove the map. It stops new
+    fixes and the socket. The header shows the connection state, and the last picture stays on screen
+    with an unproven age. That is the intended behaviour, not a crash.
+  </p>
+</section>
+
+<section id="future">
+  <h2>Not available today</h2>
+  <p>
+    These architectures are possible, but the repository does not implement them. Do not plan a
+    deployment that needs one of them without a ticket.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>architecture</th><th>state</th><th>what it needs</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>a viewer on another machine</td><td><strong>not implemented</strong></td><td>a network carrier and a device key; the current viewer carrier is a unix socket</td></tr>
+        <tr><td>active and standby authorities</td><td><strong>not attempted</strong></td><td>a consistency rule for two writers; ADR-0006 does not attempt it</td></tr>
+        <tr><td>a Debian package</td><td><strong>not present</strong></td><td>a package that keeps the build path for the seed check, or a change to the seed check</td></tr>
+        <tr><td>a container with a GPU</td><td><strong>test only</strong></td><td>device passthrough and a seat; not a native boot path</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    A request for one of these is a product decision, not a unit-file change. The phone path already
+    shows the shape a remote carrier needs: the wall dials out, presents its credential, and the remote
+    presents a device key.
+  </p>
+</section>
+
+<section id="check">
+  <h2>Acceptance checks</h2>
+  <ol>
+    <li>Reboot with the monitor connected. No hand touches the machine.</li>
+    <li>The wall appears. The header says the unit count and the link state.</li>
+    <li>The log has <code>first map frame</code>, the Minos line, and the control plane line.</li>
+    <li><code>systemctl stop arcons-cc</code> exits within 10 s and writes <code>layout.toml</code>.</li>
+    <li>Start the unit. The panes, cameras, names, and filters return.</li>
+    <li>Remove the network for one minute. The wall keeps the last picture and says it is reconnecting.</li>
+    <li>Restore the network. The socket reconnects and re-reads the picture before it says live.</li>
+    <li>Run <code>--self-check</code>. It exits 0.</li>
+  </ol>
+
+  <div class="callout ok">
+    <span class="label">The evidence</span>
+    <p>
+      A wall that passes these checks has a boot path, a display path, a credential, a network route, and
+      a clean stop. A screenshot alone proves one frame, not a boot.
+    </p>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>
+      This page uses ASD-STE100 wording. The sentences are short. The verbs are active. The terms are
+      the project's terms.
+    </p>
+    <p>
+      The diagrams are rendered with <a href="https://github.com/obsidianmd/pele">Pele</a> (MIT), loaded
+      from jsDelivr. If Pele does not load, open “Diagram source” below each diagram.
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>
