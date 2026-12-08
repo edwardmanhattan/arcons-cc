@@ -6,12 +6,13 @@
 //! why this is a third binary rather than a screen in either.
 //!
 //! The register, the brief, the chain editor with its named structure writes, the commander picker,
-//! readiness and the batch are here; execution arrives in a later ticket.
+//! readiness, the batch and the read-only execution surface are here.
 
 pub mod batch;
 pub mod brief;
 pub mod deployment;
 pub mod editor;
+pub mod execution;
 pub mod http;
 pub mod identity;
 pub mod readiness;

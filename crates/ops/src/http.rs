@@ -893,6 +893,33 @@ mod tests {
     }
 
     #[test]
+    fn a_closure_refusal_keeps_state_or_its_own_sentence() {
+        let bad_state = Answer::new(
+            400,
+            r#"{"status_code":400,"message":"Bad request","data":{"errors":{"state":"A state cannot be skipped."}}}"#
+                .to_string(),
+        );
+        let error = WriteError::from_answer(bad_state);
+        assert_eq!(
+            error.fields.get("state").map(String::as_str),
+            Some("A state cannot be skipped.")
+        );
+        assert!(!error.retryable);
+
+        let conflict = Answer::new(
+            409,
+            r#"{"status_code":409,"message":"The operation cannot be closed while a hull is uncommanded.","data":null}"#
+                .to_string(),
+        );
+        let error = WriteError::from_answer(conflict);
+        assert!(error.message.contains("cannot be closed"));
+        assert!(
+            !error.retryable,
+            "the server answered; a retry is not the move"
+        );
+    }
+
+    #[test]
     fn only_a_transport_failure_is_retryable() {
         let transport = WriteError::from(Failure::new("could not reach the deployment"));
         assert!(transport.retryable);

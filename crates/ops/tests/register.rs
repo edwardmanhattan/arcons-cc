@@ -150,7 +150,7 @@ fn the_operation_types_fixture_is_the_seven_joint_types() {
 
 #[test]
 fn the_scene_lists_the_register_and_builds_six_rows() {
-    assert_eq!(scene::SCENES.len(), 8);
+    assert_eq!(scene::SCENES.len(), 9);
     assert_eq!(scene::SCENES[0].0, "register");
     assert_eq!(scene::SCENES[1].0, "new-operation");
     assert_eq!(scene::SCENES[2].0, "editor");
@@ -159,6 +159,7 @@ fn the_scene_lists_the_register_and_builds_six_rows() {
     assert_eq!(scene::SCENES[5].0, "readiness");
     assert_eq!(scene::SCENES[6].0, "add-hulls");
     assert_eq!(scene::SCENES[7].0, "add-results");
+    assert_eq!(scene::SCENES[8].0, "execution");
     let state = scene::state_for("register").expect("the register scene");
     assert_eq!(state.rows.len(), 6);
     assert!(state.booted, "a capture must not start a network thread");
