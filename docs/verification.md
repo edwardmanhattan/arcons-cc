@@ -624,7 +624,8 @@ too, and `scripts/capture-ops.sh` uses the desk's shape — 1440×900, `--scale 
 a human-written golden under `fixtures/golden/ops/`. Its bounds start from the defaults and live in
 `ops::scene::bounds`, beside the scene list it describes; the wall's table does not name what the ops
 app draws. Today the list is `register`, `new-operation`, `editor`, `chain-edited`,
-`commander-picker` and `readiness`; the batch and execution add theirs with their tickets.
+`commander-picker`, `readiness`, `add-hulls` and `add-results`; execution adds its own with its
+ticket.
 
 ```
 matches fixtures/golden/panes-filter.png within bounds: 376 px differ (0 changed, 376 rounding), max Δ1/255

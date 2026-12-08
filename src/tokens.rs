@@ -160,6 +160,10 @@ pub const OPS_PICKER_LIST_H: f32 = 360.0;
 /// The readiness panel and each of its two lists.
 pub const OPS_READINESS_W: f32 = 560.0;
 pub const OPS_READINESS_LIST_H: f32 = 170.0;
+
+/// The fleet sheet: wide enough for a row's name, class and branch, and its scrolling list.
+pub const OPS_FLEET_W: f32 = 900.0;
+pub const OPS_FLEET_LIST_H: f32 = 304.0;
 /// The capture shifts the movable picker right so the tree's lit line stays visible beside it.
 pub const OPS_PICKER_OFFSET: [f32; 2] = [300.0, 0.0];
 pub const OPS_MENU_W: f32 = 190.0;

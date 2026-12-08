@@ -13,11 +13,14 @@ use rune::{
     row, shape::Shape, spacer, text,
 };
 use rune_kit::{
-    Badge, BadgeVariant, Button, ButtonVariant, Canvas, Card, DateTimeField, Dialog, Field, Kit,
-    Palette, PaletteSeed, Popover, Radius, Select, Table, TableColumn, TableState, TableStyle,
-    TextInput, Type, ZoomPan, root,
+    Badge, BadgeVariant, Button, ButtonVariant, Canvas, Card, Checkbox, DateTimeField, Dialog,
+    Field, Kit, Palette, PaletteSeed, Popover, Radius, Select, Table, TableColumn, TableState,
+    TableStyle, TextInput, Type, ZoomPan, root,
 };
 
+use crate::batch::{
+    self, BatchRow, Destination, FleetQuery, PlacementResult, PlannedUnit, Selection,
+};
 use crate::brief::Brief;
 use crate::editor::{self, Card as NodeCard, Editor, Kind, Nav};
 use crate::http::WriteError;
@@ -25,8 +28,8 @@ use crate::readiness::{self, CommanderCache, Readiness};
 use crate::register::{self, Loaded, RegisterRow, STATES};
 use crate::scene::Scene;
 use crate::wire::{
-    CreateNode, HelperRow, Helpers, OperationDetail, OperationType, PatchNode, UserSummary,
-    Viewpoint,
+    CreateNode, FleetUnit, HelperRow, Helpers, OperationDetail, OperationType, Pagination,
+    PatchNode, RosterReceipt, UnitClassRef, UserSummary, Viewpoint,
 };
 
 /// The window title: one window, one application, one name.
@@ -149,6 +152,106 @@ impl CommanderPicker {
             fields: BTreeMap::new(),
             inbox: None,
         }
+    }
+}
+
+/// The fleet sheet: the CMS register one page at a time, the selection across those pages, the
+/// destination, and the per-hull answer. The results are the same screen, not a second dialog: a
+/// partial run must keep its receipt and its rows together.
+pub struct FleetSheet {
+    pub search: TextEdit,
+    pub branch: String,
+    pub branch_id: Option<i64>,
+    pub class: String,
+    pub class_id: Option<i64>,
+    pub branch_open: bool,
+    pub class_open: bool,
+    pub under_post: bool,
+    pub post: Option<i64>,
+    pub post_name: Option<String>,
+    pub post_open: bool,
+    pub units: Vec<FleetUnit>,
+    pub page: u32,
+    pub pagination: Option<Pagination>,
+    /// The ids, for the cap and the body.
+    pub selected: Selection,
+    /// The selected hulls' names, across pages, in the order they were checked.
+    pub chosen: Vec<PlannedUnit>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub running: bool,
+    pub retrying: Option<i64>,
+    pub rows: Vec<BatchRow>,
+    pub receipt: Option<RosterReceipt>,
+    pub results: bool,
+    pub run_error: Option<String>,
+    inbox: Option<Receiver<Result<batch::FleetPage, String>>>,
+    run_inbox: Option<Receiver<Result<batch::BatchRun, WriteError>>>,
+    retry_inbox: Option<Receiver<Result<batch::RetryRun, WriteError>>>,
+}
+
+impl Default for FleetSheet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FleetSheet {
+    pub fn new() -> Self {
+        Self {
+            search: TextEdit::default(),
+            branch: "All branches".to_string(),
+            branch_id: None,
+            class: "All classes".to_string(),
+            class_id: None,
+            branch_open: false,
+            class_open: false,
+            under_post: false,
+            post: None,
+            post_name: None,
+            post_open: false,
+            units: Vec::new(),
+            page: 1,
+            pagination: None,
+            selected: Selection::default(),
+            chosen: Vec::new(),
+            loading: false,
+            error: None,
+            running: false,
+            retrying: None,
+            rows: Vec::new(),
+            receipt: None,
+            results: false,
+            run_error: None,
+            inbox: None,
+            run_inbox: None,
+            retry_inbox: None,
+        }
+    }
+
+    /// Where the batch will put the hulls. Under a post is only answered once a post is chosen.
+    pub fn destination(&self) -> Option<Destination> {
+        if !self.under_post {
+            return Some(Destination::RosterOnly);
+        }
+        let node = self.post?;
+        let name = self.post_name.clone()?;
+        Some(Destination::UnderPost { node, name })
+    }
+
+    /// Check or uncheck a hull, keeping the names across pages and the 500 cap.
+    pub fn toggle(&mut self, unit: &FleetUnit) -> Result<(), String> {
+        self.selected.toggle(unit.id)?;
+        if self.selected.contains(unit.id) {
+            self.chosen.push(PlannedUnit::from(unit));
+        } else {
+            self.chosen.retain(|chosen| chosen.id_unit != unit.id);
+        }
+        Ok(())
+    }
+
+    pub fn chosen_ids(&self) -> Vec<i64> {
+        self.chosen.iter().map(|unit| unit.id_unit).collect()
     }
 }
 
@@ -412,6 +515,11 @@ pub struct State {
     appointment_pending: bool,
     appointment_inbox: Option<Receiver<Result<crate::wire::UnitCommander, WriteError>>>,
     readiness_inbox: Option<Receiver<Result<(Readiness, CommanderCache), String>>>,
+    /// The fleet sheet, the classes its filter offers, and the class read's state.
+    pub fleet: Option<FleetSheet>,
+    pub fleet_classes: Vec<UnitClassRef>,
+    pub fleet_classes_error: Option<String>,
+    fleet_classes_inbox: Option<Receiver<Result<Vec<UnitClassRef>, String>>>,
     /// The line the selected candidate lights through the tree.
     pub commander_line: Vec<i64>,
     /// The force row whose menu is open.
@@ -464,6 +572,10 @@ impl State {
             appointment_pending: false,
             appointment_inbox: None,
             readiness_inbox: None,
+            fleet: None,
+            fleet_classes: Vec::new(),
+            fleet_classes_error: None,
+            fleet_classes_inbox: None,
             commander_line: Vec::new(),
             remove_menu: None,
             drop: None,
@@ -513,6 +625,7 @@ impl State {
         self.readiness_error = None;
         self.readiness_open = false;
         self.advance_error = None;
+        self.fleet = None;
         self.remove_menu = None;
         self.drop = None;
     }
@@ -751,6 +864,417 @@ impl State {
     pub fn close_commander(&mut self) {
         self.picker = None;
         self.commander_line.clear();
+    }
+
+    /// Open the fleet sheet. The force is fixed once execution begins, so the button is refused
+    /// before the request rather than explained after it.
+    pub fn open_fleet(&mut self) {
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        if !matches!(editor.detail.state.as_str(), "planning" | "preparation") {
+            self.refuse("The force is fixed once execution begins.");
+            return;
+        }
+        self.fleet = Some(FleetSheet::new());
+        self.write_error = None;
+        self.start_fleet_read(1);
+        if self.fleet_classes.is_empty() && self.fleet_classes_inbox.is_none() {
+            self.start_fleet_class_read();
+        }
+    }
+
+    pub fn close_fleet(&mut self) {
+        if self
+            .fleet
+            .as_ref()
+            .is_some_and(|sheet| sheet.running || sheet.retrying.is_some())
+        {
+            return;
+        }
+        self.fleet = None;
+    }
+
+    /// Read one fleet page off the UI thread. The query is the sheet's own filters.
+    fn start_fleet_read(&mut self, page: u32) {
+        let Some(sheet) = &mut self.fleet else {
+            return;
+        };
+        sheet.page = page.max(1);
+        sheet.loading = true;
+        sheet.error = None;
+        let query = FleetQuery {
+            search: sheet.search.text.clone(),
+            branch: sheet.branch_id,
+            class: sheet.class_id,
+            page: sheet.page,
+        };
+        let (tx, rx) = mpsc::channel();
+        sheet.inbox = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::http::Client::connect()
+                .and_then(|mut client| client.fleet(&query))
+                .map_err(|error| error.message);
+            let _ = tx.send(result);
+        });
+    }
+
+    pub fn search_fleet(&mut self) {
+        self.start_fleet_read(1);
+    }
+
+    pub fn fleet_page(&mut self, delta: i32) {
+        let Some(sheet) = &self.fleet else {
+            return;
+        };
+        let page = if delta < 0 {
+            sheet.page.saturating_sub(1).max(1)
+        } else {
+            sheet.page + 1
+        };
+        self.start_fleet_read(page);
+    }
+
+    pub fn fleet_branch(&mut self, value: &str) {
+        let (name, id) = if value == "All branches" {
+            ("All branches".to_string(), None)
+        } else {
+            match self.branch_choices.iter().find(|row| row.name == value) {
+                Some(branch) => (branch.name.clone(), Some(branch.id)),
+                None => ("All branches".to_string(), None),
+            }
+        };
+        if let Some(sheet) = &mut self.fleet {
+            sheet.branch = name;
+            sheet.branch_id = id;
+            sheet.branch_open = false;
+        }
+        self.start_fleet_read(1);
+    }
+
+    pub fn fleet_class(&mut self, value: &str) {
+        let (name, id) = if value == "All classes" {
+            ("All classes".to_string(), None)
+        } else {
+            match self.fleet_classes.iter().find(|class| class.name == value) {
+                Some(class) => (class.name.clone(), Some(class.id)),
+                None => ("All classes".to_string(), None),
+            }
+        };
+        if let Some(sheet) = &mut self.fleet {
+            sheet.class = name;
+            sheet.class_id = id;
+            sheet.class_open = false;
+        }
+        self.start_fleet_read(1);
+    }
+
+    /// Check one hull. A hull already on the roster is never offered, so it never reaches here.
+    pub fn toggle_fleet_unit(&mut self, unit: FleetUnit) {
+        let Some(sheet) = &mut self.fleet else {
+            return;
+        };
+        if let Err(message) = sheet.toggle(&unit) {
+            sheet.error = Some(message);
+        }
+    }
+
+    pub fn fleet_destination(&mut self, under_post: bool) {
+        let Some(sheet) = &mut self.fleet else {
+            return;
+        };
+        sheet.under_post = under_post;
+        if !under_post {
+            sheet.post = None;
+            sheet.post_name = None;
+        }
+    }
+
+    /// Choose a post by its name. Two posts that share a name are still two nodes; the first in the
+    /// tree's order wins, and the select's value is the name the operator read.
+    pub fn fleet_post(&mut self, value: &str) {
+        let Some(detail) = self.editor().map(|editor| editor.detail.clone()) else {
+            return;
+        };
+        let post = batch::posts(&detail)
+            .into_iter()
+            .find(|post| post.name == value);
+        if let Some(sheet) = &mut self.fleet {
+            sheet.post_open = false;
+            sheet.post = post.as_ref().map(|post| post.node);
+            sheet.post_name = post.map(|post| post.name);
+        }
+    }
+
+    /// Send the roster add and then the placements. One worker; the UI thread never blocks.
+    pub fn submit_fleet(&mut self) {
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let operation = editor.detail.id;
+        let detail = editor.detail.clone();
+        let Some((destination, selected)) = self.fleet.as_ref().and_then(|sheet| {
+            if sheet.running || sheet.retrying.is_some() || sheet.selected.is_empty() {
+                return None;
+            }
+            sheet
+                .destination()
+                .map(|destination| (destination, sheet.chosen.clone()))
+        }) else {
+            return;
+        };
+        let sheet = self.fleet.as_mut().expect("the sheet");
+        sheet.running = true;
+        sheet.run_error = None;
+        let (tx, rx) = mpsc::channel();
+        sheet.run_inbox = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::http::Client::connect()
+                .map_err(WriteError::from)
+                .and_then(|mut client| {
+                    let _ = operation;
+                    batch::run(&mut client, &detail, &selected, &destination)
+                });
+            let _ = tx.send(result);
+        });
+    }
+
+    /// Apply the batch's answer: the receipt, one row per selected hull, and the operation as the
+    /// last successful write left it. A roster change invalidates readiness.
+    fn fleet_run_answered(&mut self) -> bool {
+        let Some(inbox) = self
+            .fleet
+            .as_ref()
+            .and_then(|sheet| sheet.run_inbox.as_ref())
+        else {
+            return false;
+        };
+        match inbox.try_recv() {
+            Ok(Ok(run)) => {
+                let chosen = self
+                    .fleet
+                    .as_ref()
+                    .map(|sheet| sheet.chosen.clone())
+                    .unwrap_or_default();
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.running = false;
+                    sheet.run_inbox = None;
+                    sheet.receipt = Some(run.receipt.clone());
+                    sheet.rows = batch::rows(&chosen, &run.receipt, &run.placements);
+                    sheet.results = true;
+                    sheet.run_error = None;
+                }
+                if let Some(editor) = self.editor_mut() {
+                    editor.replace(run.detail);
+                }
+                self.readiness = None;
+                self.readiness_error = None;
+                true
+            }
+            Ok(Err(error)) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.running = false;
+                    sheet.run_inbox = None;
+                    sheet.run_error = Some(error.message);
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.running = false;
+                    sheet.run_inbox = None;
+                    sheet.run_error = Some(
+                        "the batch ended without an answer; the roster is as it was".to_string(),
+                    );
+                }
+                true
+            }
+        }
+    }
+
+    /// Retry one unconfirmed placement. The worker re-reads the operation first; the roster add is
+    /// never repeated.
+    pub fn retry_fleet(&mut self, unit: i64) {
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let operation = editor.detail.id;
+        let Some(sheet) = &self.fleet else {
+            return;
+        };
+        if sheet.running || sheet.retrying.is_some() {
+            return;
+        }
+        let Some(row) = sheet.rows.iter().find(|row| row.id_unit == unit) else {
+            return;
+        };
+        if !row.can_retry() {
+            return;
+        }
+        let created = row.retry_node();
+        let Some(planned) = sheet
+            .chosen
+            .iter()
+            .find(|chosen| chosen.id_unit == unit)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(destination) = sheet.destination() else {
+            return;
+        };
+        let sheet = self.fleet.as_mut().expect("the sheet");
+        sheet.retrying = Some(unit);
+        let (tx, rx) = mpsc::channel();
+        sheet.retry_inbox = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::http::Client::connect()
+                .map_err(WriteError::from)
+                .and_then(|mut client| {
+                    batch::retry(&mut client, operation, &planned, &destination, created)
+                });
+            let _ = tx.send(result);
+        });
+    }
+
+    fn fleet_retry_answered(&mut self) -> bool {
+        let Some(inbox) = self
+            .fleet
+            .as_ref()
+            .and_then(|sheet| sheet.retry_inbox.as_ref())
+        else {
+            return false;
+        };
+        match inbox.try_recv() {
+            Ok(Ok(run)) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.retrying = None;
+                    sheet.retry_inbox = None;
+                    if let Some(row) = sheet.rows.iter_mut().find(|row| row.id_unit == run.unit) {
+                        row.result = run.result;
+                    }
+                }
+                if let Some(editor) = self.editor_mut() {
+                    editor.replace(run.detail);
+                }
+                self.readiness = None;
+                self.readiness_error = None;
+                true
+            }
+            Ok(Err(error)) => {
+                let unit = self.fleet.as_ref().and_then(|sheet| sheet.retrying);
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.retrying = None;
+                    sheet.retry_inbox = None;
+                    if let Some(row) =
+                        unit.and_then(|unit| sheet.rows.iter_mut().find(|row| row.id_unit == unit))
+                    {
+                        row.result = PlacementResult::Unconfirmed {
+                            reason: error.message.clone(),
+                            node: row.retry_node(),
+                        };
+                    }
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.retrying = None;
+                    sheet.retry_inbox = None;
+                    sheet.run_error = Some("the retry ended without an answer".to_string());
+                }
+                true
+            }
+        }
+    }
+
+    /// Select the node a conflict named and put the sheet away.
+    pub fn show_fleet_node(&mut self, node: i64) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        if editor.select(node) {
+            self.fleet = None;
+        }
+    }
+
+    fn fleet_answered(&mut self) -> bool {
+        let Some(inbox) = self.fleet.as_ref().and_then(|sheet| sheet.inbox.as_ref()) else {
+            return false;
+        };
+        match inbox.try_recv() {
+            Ok(Ok(page)) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.loading = false;
+                    sheet.inbox = None;
+                    sheet.page = page.pagination.current_page;
+                    sheet.pagination = Some(page.pagination);
+                    sheet.units = page.units;
+                    sheet.error = None;
+                }
+                true
+            }
+            Ok(Err(message)) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.loading = false;
+                    sheet.inbox = None;
+                    sheet.error = Some(message);
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                if let Some(sheet) = &mut self.fleet {
+                    sheet.loading = false;
+                    sheet.inbox = None;
+                    sheet.error = Some("the fleet read ended without an answer".to_string());
+                }
+                true
+            }
+        }
+    }
+
+    fn start_fleet_class_read(&mut self) {
+        if self.fleet_classes_inbox.is_some() {
+            return;
+        }
+        self.fleet_classes_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.fleet_classes_inbox = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::http::Client::connect()
+                .and_then(|mut client| client.unit_classes())
+                .map_err(|error| error.message);
+            let _ = tx.send(result);
+        });
+    }
+
+    fn fleet_classes_answered(&mut self) -> bool {
+        let Some(inbox) = &self.fleet_classes_inbox else {
+            return false;
+        };
+        match inbox.try_recv() {
+            Ok(Ok(classes)) => {
+                self.fleet_classes = classes;
+                self.fleet_classes_error = None;
+                self.fleet_classes_inbox = None;
+                true
+            }
+            Ok(Err(message)) => {
+                self.fleet_classes_error = Some(message);
+                self.fleet_classes_inbox = None;
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.fleet_classes_error =
+                    Some("the class read ended without an answer".to_string());
+                self.fleet_classes_inbox = None;
+                true
+            }
+        }
     }
 
     /// Fetch people for the commander picker, off the UI thread.
@@ -1470,6 +1994,7 @@ impl State {
         self.readiness_error = None;
         self.readiness_open = false;
         self.advance_error = None;
+        self.fleet = None;
         self.remove_menu = None;
         self.drop = None;
     }
@@ -1671,7 +2196,23 @@ fn poll(state: &mut State, _elapsed: f64, _tx: &mut rune::Tx) -> bool {
     let readiness = state.readiness_if_needed();
     let ready = state.readiness_answered();
     let appointment = state.appointment_answered();
-    asked || read || created || detail || users || wrote || readiness || ready || appointment
+    let fleet = state.fleet_answered();
+    let classes = state.fleet_classes_answered();
+    let ran = state.fleet_run_answered();
+    let retried = state.fleet_retry_answered();
+    asked
+        || read
+        || created
+        || detail
+        || users
+        || wrote
+        || readiness
+        || ready
+        || appointment
+        || fleet
+        || classes
+        || ran
+        || retried
 }
 
 /// One screen or the other.
@@ -2402,6 +2943,9 @@ fn detail(state: &State, id: i64) -> El {
     if state.readiness_open {
         readiness_dialog(state, k, &mut layer);
     }
+    if state.fleet.is_some() {
+        fleet_dialog(state, k, &mut layer);
+    }
     if state.picker.is_some() {
         commander_dialog(state, k, &mut layer);
     }
@@ -2540,9 +3084,28 @@ fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> E
     } else {
         k.c.layer_01
     };
+    let can_add = matches!(detail.state.as_str(), "planning" | "preparation") && !pending;
+    let head = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .child(pane_head(k, "Force", &force.counts_label()))
+        .child(spacer())
+        .child(
+            Button::new("+ Add hulls")
+                .variant(ButtonVariant::Neutral)
+                .disabled(!can_add)
+                .help(if can_add {
+                    "Add hulls from the fleet register"
+                } else {
+                    "The force is fixed once execution begins"
+                })
+                .on_press(|s: &mut State| s.open_fleet())
+                .build(k),
+        );
     side_pane(k, tokens::OPS_FORCE_W)
         .fill(wash)
-        .child(pane_head(k, "Force", &force.counts_label()))
+        .child(head)
         .child(list)
 }
 
@@ -3208,6 +3771,535 @@ fn failed_chain(k: &Kit, message: &str) -> El {
 /// The commander picker. Every candidate says whether they are free, already on this chain, or
 /// command another branch; selecting a free/on-chain candidate lights their line through the tree.
 /// An `elsewhere` candidate is disabled, and no path here can send a clear.
+/// The fleet sheet: pick hulls from the CMS register, say where they go, and read each hull's own
+/// answer. The results replace the picking body in the same dialog — a partial run is not a toast.
+fn fleet_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(sheet) = &state.fleet else {
+        return;
+    };
+    let pending = sheet.running || sheet.retrying.is_some();
+    let detail = state.editor().map(|editor| &editor.detail);
+    // Select menus mount as layers of their own; they are appended after the dialog so the list is
+    // above the panel that anchors it.
+    let mut menus = Vec::new();
+
+    let close = |s: &mut State| {
+        if !s
+            .fleet
+            .as_ref()
+            .is_some_and(|sheet| sheet.running || sheet.retrying.is_some())
+        {
+            s.close_fleet();
+        }
+    };
+
+    if sheet.results {
+        let summary = batch::summary(&sheet.rows);
+        let mut list = col()
+            .w_full()
+            .max_h(tokens::OPS_FLEET_LIST_H)
+            .gap(tokens::CARD_GAP)
+            .scroll(ScrollSpec::default())
+            .focusable(true)
+            .role("list")
+            .label("Batch results");
+        for entry in &sheet.rows {
+            let color = match &entry.result {
+                PlacementResult::Placed { .. } => k.c.success.fg,
+                PlacementResult::NotPlaced { .. } => k.c.danger.fg,
+                PlacementResult::Unconfirmed { .. } => k.c.danger.fg,
+                PlacementResult::AlreadyInTree { .. } => k.c.text_muted,
+                PlacementResult::NotAttempted => k.c.text_muted,
+            };
+            let id = entry.id_unit;
+            let can_retry = entry.can_retry();
+            let show = entry.show_node();
+            let mut line = row()
+                .w_full()
+                .items_center()
+                .gap(tokens::CARD_GAP)
+                .padding(tokens::GAP)
+                .radius(k.radius.sm)
+                .fill(k.c.layer_02)
+                .role("listitem")
+                .label(format!("{}, {}", entry.name, entry.label()))
+                .child(
+                    col()
+                        .gap(tokens::OPS_LINE_GAP)
+                        .grow(1.0)
+                        .child(
+                            text(entry.name.clone())
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base),
+                        )
+                        .child(text(entry.label()).font(k.ty.caption()).color(color)),
+                );
+            if let Some(node) = show {
+                line = line.child(
+                    Button::new("Show")
+                        .variant(ButtonVariant::GhostMuted)
+                        .help("Select the node in the tree")
+                        .on_press(move |s: &mut State| s.show_fleet_node(node))
+                        .build(k),
+                );
+            }
+            if can_retry {
+                line = line.child(
+                    Button::new("Retry")
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(pending)
+                        .help("Re-read the operation, then place it once")
+                        .on_press(move |s: &mut State| s.retry_fleet(id))
+                        .build(k),
+                );
+            }
+            list = list.child(line);
+        }
+        let mut body = col()
+            .w_full()
+            .gap(tokens::OPS_GAP)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(tokens::CARD_GAP)
+                    .child(
+                        text("Result")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .grow(1.0),
+                    )
+                    .child(
+                        Badge::new(format!("{} rows", sheet.rows.len()))
+                            .variant(BadgeVariant::Subtle)
+                            .build(k),
+                    ),
+            )
+            .child(
+                text("The roster add is kept; each hull's placement is its own result.")
+                    .font(k.ty.caption())
+                    .color(k.c.text_muted),
+            )
+            .child(list);
+        if let Some(error) = &sheet.run_error {
+            body = body.child(
+                text(error.clone())
+                    .font(k.ty.ui_medium)
+                    .color(k.c.danger.fg),
+            );
+        }
+        let footer = row()
+            .w_full()
+            .items_center()
+            .gap(tokens::CARD_GAP)
+            .child(
+                text(summary.label())
+                    .font(k.ty.caption())
+                    .color(k.c.text_muted),
+            )
+            .child(spacer())
+            .child(
+                Button::new("Done")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.close_fleet())
+                    .build(k),
+            );
+        Dialog::new("add-hulls", "Add hulls")
+            .open(true)
+            .width(tokens::OPS_FLEET_W)
+            .fit()
+            .on_close(close)
+            .child(body)
+            .footer(footer)
+            .build(k, layer);
+        layer.extend(menus);
+        return;
+    }
+
+    let search = col()
+        .w(tokens::OPS_SEARCH_W)
+        .gap(tokens::CARD_GAP)
+        .child(text("Search").font(tokens::LABEL).color(k.c.text_muted))
+        .child(
+            TextInput::new(&sheet.search)
+                .label("Search hulls")
+                .placeholder("Name or hull number")
+                .width(Some(tokens::OPS_SEARCH_W))
+                .on_edit(|s: &mut State| &mut s.fleet.as_mut().expect("the fleet sheet").search)
+                .on_submit(|s: &mut State, _tx| s.search_fleet())
+                .build(k),
+        );
+    let search = row().items_end().gap(tokens::CARD_GAP).child(search).child(
+        Button::new("Search")
+            .variant(ButtonVariant::Neutral)
+            .on_press(|s: &mut State| s.search_fleet())
+            .build(k),
+    );
+
+    let mut branch_options = vec!["All branches".to_string()];
+    branch_options.extend(
+        state
+            .branch_choices
+            .iter()
+            .map(|branch| branch.name.clone()),
+    );
+    let branches = Select::new("fleet-branch", &branch_options)
+        .label("Branch")
+        .width(tokens::OPS_FILTER_W)
+        .current(Some(&sheet.branch))
+        .open(sheet.branch_open)
+        .on_toggle(|s: &mut State| {
+            if let Some(sheet) = &mut s.fleet {
+                sheet.branch_open = !sheet.branch_open;
+                sheet.class_open = false;
+                sheet.post_open = false;
+            }
+        })
+        .on_close(|s: &mut State| {
+            if let Some(sheet) = &mut s.fleet {
+                sheet.branch_open = false;
+            }
+        })
+        .on_choose(|s: &mut State, value: &str, _tx| s.fleet_branch(value))
+        .build(k, &mut menus);
+    let branches = col()
+        .w(tokens::OPS_FILTER_W)
+        .gap(tokens::CARD_GAP)
+        .child(text("Branch").font(tokens::LABEL).color(k.c.text_muted))
+        .child(branches);
+
+    let mut class_options = vec!["All classes".to_string()];
+    class_options.extend(state.fleet_classes.iter().map(|class| class.name.clone()));
+    let classes = Select::new("fleet-class", &class_options)
+        .label("Class")
+        .width(tokens::OPS_FILTER_W)
+        .current(Some(&sheet.class))
+        .open(sheet.class_open)
+        .on_toggle(|s: &mut State| {
+            if let Some(sheet) = &mut s.fleet {
+                sheet.class_open = !sheet.class_open;
+                sheet.branch_open = false;
+                sheet.post_open = false;
+            }
+        })
+        .on_close(|s: &mut State| {
+            if let Some(sheet) = &mut s.fleet {
+                sheet.class_open = false;
+            }
+        })
+        .on_choose(|s: &mut State, value: &str, _tx| s.fleet_class(value))
+        .build(k, &mut menus);
+    let classes = col()
+        .w(tokens::OPS_FILTER_W)
+        .gap(tokens::CARD_GAP)
+        .child(text("Class").font(tokens::LABEL).color(k.c.text_muted))
+        .child(classes);
+
+    let filters = row()
+        .w_full()
+        .items_end()
+        .gap(tokens::OPS_GAP)
+        .child(search)
+        .child(branches)
+        .child(classes)
+        .child(spacer());
+
+    let mut list = col()
+        .w_full()
+        .max_h(tokens::OPS_FLEET_LIST_H)
+        .gap(tokens::CARD_GAP)
+        .scroll(ScrollSpec::default())
+        .focusable(true)
+        .role("list")
+        .label("Fleet hulls");
+    if sheet.loading && sheet.units.is_empty() {
+        list = list.child(
+            text("Reading the fleet…")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    if let Some(error) = &sheet.error {
+        list = list.child(text(error.clone()).font(k.ty.ui).color(k.c.danger.fg));
+    }
+    if !sheet.loading && sheet.error.is_none() && sheet.units.is_empty() {
+        list = list.child(
+            text("No hulls match these filters.")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    for unit in &sheet.units {
+        let on_roster = detail.is_some_and(|detail| batch::on_roster(detail, unit.id));
+        let checked = sheet.selected.contains(unit.id);
+        let checkbox = Checkbox::new(checked)
+            .label(format!("Add {}", unit.name))
+            .hide_label()
+            .disabled(on_roster || pending)
+            .on_toggle({
+                let unit = unit.clone();
+                move |s: &mut State| s.toggle_fleet_unit(unit.clone())
+            })
+            .build(k);
+        let mut line = row()
+            .w_full()
+            .items_center()
+            .gap(tokens::CARD_GAP)
+            .padding(tokens::CARD_GAP)
+            .radius(k.radius.sm)
+            .fill(if on_roster {
+                k.c.layer_01
+            } else {
+                k.c.layer_02
+            })
+            .role("listitem")
+            .label(format!(
+                "{}, hull {}, {}, {}",
+                unit.name,
+                unit.hull_label(),
+                unit.class_branch_label(),
+                if on_roster { "On roster" } else { "Available" }
+            ))
+            .child(checkbox)
+            .child(
+                col()
+                    .gap(tokens::OPS_LINE_GAP)
+                    .grow(1.0)
+                    .child(
+                        text(unit.name.clone())
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base),
+                    )
+                    .child(
+                        text(format!(
+                            "Hull {} · {}",
+                            unit.hull_label(),
+                            unit.class_branch_label()
+                        ))
+                        .font(k.ty.caption())
+                        .color(k.c.text_muted),
+                    ),
+            )
+            .child(if on_roster {
+                Badge::new("On roster")
+                    .variant(BadgeVariant::Subtle)
+                    .build(k)
+            } else {
+                Badge::new("Available")
+                    .variant(BadgeVariant::Success)
+                    .build(k)
+            });
+        if on_roster {
+            line = line
+                .border_dash(tokens::OPS_SLOT_DASH.0, tokens::OPS_SLOT_DASH.1)
+                .layer_opacity(0.65);
+        }
+        list = list.child(line);
+    }
+
+    let pagination = sheet.pagination;
+    let pages = pagination.map(|page| page.total_pages).unwrap_or(1);
+    let total = pagination.map(|page| page.total_records);
+    let page_row = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .child(
+            Button::new("Previous")
+                .variant(ButtonVariant::GhostMuted)
+                .disabled(pending || sheet.page <= 1)
+                .on_press(|s: &mut State| s.fleet_page(-1))
+                .build(k),
+        )
+        .child(
+            text(format!("Page {} of {}", sheet.page, pages.max(1)))
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+        .child(
+            Button::new("Next")
+                .variant(ButtonVariant::GhostMuted)
+                .disabled(pending || pagination.is_none_or(|page| !page.has_next_page))
+                .on_press(|s: &mut State| s.fleet_page(1))
+                .build(k),
+        )
+        .child(spacer())
+        .child(
+            text(match total {
+                Some(total) => format!("{total} hulls"),
+                None => String::new(),
+            })
+            .font(k.ty.caption())
+            .color(k.c.text_faint),
+        );
+
+    let posts = detail.map(batch::posts).unwrap_or_default();
+    let mut destination = col()
+        .w_full()
+        .gap(tokens::CARD_GAP)
+        .child(text("Destination").font(k.ty.small).color(k.c.text_muted))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(tokens::CARD_GAP)
+                .child(
+                    Button::new("Roster only")
+                        .variant(if sheet.under_post {
+                            ButtonVariant::Neutral
+                        } else {
+                            ButtonVariant::Contrast
+                        })
+                        .disabled(pending)
+                        .on_press(|s: &mut State| s.fleet_destination(false))
+                        .build(k),
+                )
+                .child(
+                    Button::new("Under a post")
+                        .variant(if sheet.under_post {
+                            ButtonVariant::Contrast
+                        } else {
+                            ButtonVariant::Neutral
+                        })
+                        .disabled(pending || posts.is_empty())
+                        .help(if posts.is_empty() {
+                            "No post in this tree has a commander yet"
+                        } else {
+                            "Give every hull a slot under one post"
+                        })
+                        .on_press(|s: &mut State| s.fleet_destination(true))
+                        .build(k),
+                ),
+        );
+    if sheet.under_post {
+        if posts.is_empty() {
+            destination = destination.child(
+                text(
+                    "No post in this tree has a commander yet; add one first, or use Roster only.",
+                )
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+            );
+        } else {
+            let names = posts
+                .iter()
+                .map(|post| post.name.clone())
+                .collect::<Vec<_>>();
+            let post = Select::new("fleet-post", &names)
+                .label("Post")
+                .width(tokens::OPS_FILTER_W)
+                .placeholder("Choose a post")
+                .current(sheet.post_name.as_deref())
+                .open(sheet.post_open)
+                .on_toggle(|s: &mut State| {
+                    if let Some(sheet) = &mut s.fleet {
+                        sheet.post_open = !sheet.post_open;
+                        sheet.branch_open = false;
+                        sheet.class_open = false;
+                    }
+                })
+                .on_close(|s: &mut State| {
+                    if let Some(sheet) = &mut s.fleet {
+                        sheet.post_open = false;
+                    }
+                })
+                .on_choose(|s: &mut State, value: &str, _tx| s.fleet_post(value))
+                .build(k, &mut menus);
+            let post = col()
+                .w(tokens::OPS_FILTER_W)
+                .gap(tokens::CARD_GAP)
+                .child(text("Post").font(tokens::LABEL).color(k.c.text_muted))
+                .child(post);
+            destination = destination.child(post).child(
+                text("Each hull gets a slot under this post; the slot takes the hull's name.")
+                    .font(k.ty.caption())
+                    .color(k.c.text_muted),
+            );
+        }
+    }
+    destination = destination.child(
+        text("Hulls without a commander can be added now; preparation will wait for them.")
+            .font(k.ty.caption())
+            .color(k.c.text_faint),
+    );
+
+    let mut body = col()
+        .w_full()
+        .gap(tokens::OPS_GAP)
+        .child(
+            text("The fleet is the CMS register; a hull that has never reported still belongs.")
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+        .child(filters)
+        .child(list)
+        .child(page_row)
+        .child(destination);
+    if let Some(error) = &sheet.run_error {
+        body = body.child(
+            text(error.clone())
+                .font(k.ty.ui_medium)
+                .color(k.c.danger.fg),
+        );
+    }
+    if let Some(error) = &state.fleet_classes_error {
+        body = body.child(
+            text(format!("Class filter unavailable: {error}"))
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        );
+    }
+    if sheet.running {
+        body = body.child(
+            text("Writing the roster, then placing each hull…")
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        );
+    }
+
+    let count = sheet.selected.len();
+    let primary = if sheet.under_post {
+        format!("Add {count} and place")
+    } else {
+        format!("Add {count}")
+    };
+    let can = !pending && count > 0 && sheet.destination().is_some();
+    let footer = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .child(
+            text(format!("{count} of {} selected", batch::MAX_SELECTED))
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+        .child(spacer())
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .disabled(pending)
+                .on_press(|s: &mut State| s.close_fleet())
+                .build(k),
+        )
+        .child(
+            Button::new(primary)
+                .variant(ButtonVariant::Contrast)
+                .disabled(!can)
+                .on_press(|s: &mut State| s.submit_fleet())
+                .build(k),
+        );
+
+    Dialog::new("add-hulls", "Add hulls")
+        .open(true)
+        .width(tokens::OPS_FLEET_W)
+        .fit()
+        .on_close(close)
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+    layer.extend(menus);
+}
+
 fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(picker) = &state.picker else {
         return;

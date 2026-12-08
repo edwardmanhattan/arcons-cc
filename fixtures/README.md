@@ -272,6 +272,9 @@ them from the wire without changing a type; the shapes are the contract's.
 | `users.json` | `GET /users?search=` — the six people the commander picker offers, with rank and NRP; the fixture's node commanders are ids 11–15, and 16 commands nothing |
 | `unit-103-commander.json` | `GET /units/103/commander` — newest first, open then closed; the current appointment is the entry with no `to_at` |
 | `unit-104-commander.json` | `GET /units/104/commander` — an empty history, the hull that has never been commanded |
+| `units-page-1.json` | `GET /units?page_size=25&page_number=1` — eight CMS hulls: 101–104 are on the recorded operation's roster, 105–108 are available; the class and branch names the sheet draws |
+| `unit-classes.json` | `GET /unit-classes?page_size=100&page_number=1&sort=name` — the class filter's two names |
+| `batch-added.json` | `POST /operations/1/units` with 102, 105 and 106 — `201`, the post-batch operation and the `metadata` receipt: 105 and 106 added, 102 already present. The fixture the results scene reads |
 
 `golden/ops/chain-edited.png` is the editor after a placement and a re-parent: `KRI Z` fills the
 empty root slot and `KRI X` moves from `Gugus 1` to `Gugus 2`, using the same model functions the
@@ -286,6 +289,16 @@ the elsewhere rows are dimmed and name the branch they command.
 `golden/ops/readiness.png` is the readiness panel over the recorded detail: `KRI W` is in **MUST
 FIX** (never commanded) and both unplaced hulls are in **CAN WAIT**; `KRI Z` is commanded but still
 advisory. The register's `READY` column uses the same cache and the same counts.
+
+`golden/ops/add-hulls.png` is the fleet sheet over the recorded detail: the four rostered hulls are
+dashed, dimmed and unchecked; `KRI V` and `KRI U` are checked; the destination is `Gugus 1`, so the
+primary says `Add 2 and place`. The sheet carries the API's own branch and class filters, the page
+footer and the sentence that hulls without a commander can be added now while preparation waits.
+
+`golden/ops/add-results.png` is the same sheet after a partial run read from `batch-added.json`:
+`KRI V` is placed under `Gugus 1`, `KRI U` was refused, and `KRI Y` was already in the tree under
+`Gugus 2`, so its row offers **Show**. The receipt says 2 added and 1 already on the roster, and the
+force tray behind the sheet shows the post-batch counts.
 
 `golden/ops/<scene>.png` is compared the same way as the wall's: through
 `arcons_cc::verify::compare`, with the ops scene's bounds, and only by a human running

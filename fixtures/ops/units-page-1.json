@@ -1,0 +1,70 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": [
+    {
+      "id": 101,
+      "name": "KRI X",
+      "hull_number": "123",
+      "unit_class": { "id": 4101, "name": "Sigma" },
+      "service_branch": { "id": 1, "name": "TNI AL" }
+    },
+    {
+      "id": 102,
+      "name": "KRI Y",
+      "hull_number": "456",
+      "unit_class": { "id": 4101, "name": "Sigma" },
+      "service_branch": { "id": 1, "name": "TNI AL" }
+    },
+    {
+      "id": 103,
+      "name": "KRI Z",
+      "hull_number": "789",
+      "unit_class": { "id": 4102, "name": "Fregat" },
+      "service_branch": { "id": 1, "name": "TNI AL" }
+    },
+    {
+      "id": 104,
+      "name": "KRI W",
+      "hull_number": "012",
+      "unit_class": { "id": 4102, "name": "Fregat" },
+      "service_branch": { "id": 1, "name": "TNI AL" }
+    },
+    {
+      "id": 105,
+      "name": "KRI V",
+      "hull_number": "105",
+      "unit_class": { "id": 4101, "name": "Sigma" },
+      "service_branch": { "id": 1, "name": "TNI AL" }
+    },
+    {
+      "id": 106,
+      "name": "KRI U",
+      "hull_number": "106",
+      "unit_class": { "id": 4102, "name": "Fregat" },
+      "service_branch": { "id": 1, "name": "TNI AL" }
+    },
+    {
+      "id": 107,
+      "name": "KRI T",
+      "hull_number": "107",
+      "unit_class": { "id": 4101, "name": "Sigma" },
+      "service_branch": { "id": 2, "name": "TNI AD" }
+    },
+    {
+      "id": 108,
+      "name": "KRI S",
+      "hull_number": "108",
+      "unit_class": { "id": 4102, "name": "Fregat" },
+      "service_branch": { "id": 2, "name": "TNI AD" }
+    }
+  ],
+  "metadata": {
+    "total_records": 8,
+    "total_pages": 1,
+    "page_size": 25,
+    "current_page": 1,
+    "has_next_page": false,
+    "has_previous_page": false
+  }
+}
