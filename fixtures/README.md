@@ -260,7 +260,8 @@ not wire data.
 
 The Minos backend carried no live operations on the recording machine, so these are **pinned to the
 Postman contract** (`docs/minos-backend-postman.json`, added in `0aa6701`), not recorded. The
-register, the brief, the chain editor and the commander picker read them. When the backend has an operation, re-record
+register, the brief, the chain editor, the commander picker, the batch and the execution surface
+read them. When the backend has an operation, re-record
 them from the wire without changing a type; the shapes are the contract's.
 
 | file | what it is |
@@ -275,6 +276,7 @@ them from the wire without changing a type; the shapes are the contract's.
 | `units-page-1.json` | `GET /units?page_size=25&page_number=1` — eight CMS hulls: 101–104 are on the recorded operation's roster, 105–108 are available; the class and branch names the sheet draws |
 | `unit-classes.json` | `GET /unit-classes?page_size=100&page_number=1&sort=name` — the class filter's two names |
 | `batch-added.json` | `POST /operations/1/units` with 102, 105 and 106 — `201`, the post-batch operation and the `metadata` receipt: 105 and 106 added, 102 already present. The fixture the results scene reads |
+| `operation-execution.json` | `GET /operations/1` at `execution` — the same forest and roster as `operation-1.json`, so the read-only surface is the same operation and not a second shape |
 
 `golden/ops/chain-edited.png` is the editor after a placement and a re-parent: `KRI Z` fills the
 empty root slot and `KRI X` moves from `Gugus 1` to `Gugus 2`, using the same model functions the
@@ -299,6 +301,11 @@ footer and the sentence that hulls without a commander can be added now while pr
 `KRI V` is placed under `Gugus 1`, `KRI U` was refused, and `KRI Y` was already in the tree under
 `Gugus 2`, so its row offers **Show**. The receipt says 2 added and 1 already on the roster, and the
 force tray behind the sheet shows the post-batch counts.
+
+`golden/ops/execution.png` is `operation-1.json` at `execution`: the header says `Running`, the banner
+says the force and the tree are fixed from execution onward with no timestamp, and the add controls,
+the node menus, the inspector actions and every drag source are absent. The tree, roster, selection
+and inspector still read, and `Close…` is the only action.
 
 `golden/ops/<scene>.png` is compared the same way as the wall's: through
 `arcons_cc::verify::compare`, with the ops scene's bounds, and only by a human running

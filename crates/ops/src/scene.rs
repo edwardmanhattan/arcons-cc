@@ -1,8 +1,8 @@
 //! **The named states a capture renders** — the operations app's side of Rune's `AppSpec::scenes`.
 //!
 //! A scene is `&'static [(&'static str, fn(&mut State))]`, exactly as on the wall and the desk. The
-//! register, the brief, the chain editor, the commander picker, readiness and the batch are the
-//! screens so far; a later ticket adds execution.
+//! register, the brief, the chain editor, the commander picker, readiness, the batch and the
+//! read-only execution surface are the screens so far.
 
 use arcons_cc::verify::Bounds;
 use serde::Deserialize;
@@ -30,6 +30,7 @@ pub const SCENES: &[Scene] = &[
     ("readiness", readiness_scene),
     ("add-hulls", add_hulls),
     ("add-results", add_results),
+    ("execution", execution_scene),
 ];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
@@ -46,6 +47,7 @@ const COMMANDER_104: &str = include_str!("../../../fixtures/ops/unit-104-command
 const UNITS_PAGE_1: &str = include_str!("../../../fixtures/ops/units-page-1.json");
 const UNIT_CLASSES: &str = include_str!("../../../fixtures/ops/unit-classes.json");
 const BATCH_ADDED: &str = include_str!("../../../fixtures/ops/batch-added.json");
+const OPERATION_EXECUTION: &str = include_str!("../../../fixtures/ops/operation-execution.json");
 
 /// The scenes' fixed sample. Every value is a value, not a reading: the capture is the same picture on
 /// every machine.
@@ -293,6 +295,32 @@ pub fn sample_batch() -> (crate::wire::OperationDetail, RosterReceipt) {
     )
 }
 
+/// The execution surface: the same recorded operation at `execution`, with the tree and roster
+/// readable and every editing affordance absent. The header's chip is `Running`, and the banner
+/// carries no timestamp because the payload carries none.
+fn execution_scene(state: &mut State) {
+    *state = sample();
+    let detail = sample_execution_detail();
+    state.screen = Screen::Operation(detail.id);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(2);
+    }
+}
+
+/// The execution fixture: `operation-1.json` at `execution`, so the read-only scene reads the same
+/// forest and roster as every other editor scene.
+pub fn sample_execution_detail() -> crate::wire::OperationDetail {
+    #[derive(Deserialize)]
+    struct DetailEnvelope {
+        data: crate::wire::OperationDetail,
+    }
+    let envelope: DetailEnvelope =
+        serde_json::from_str(OPERATION_EXECUTION).expect("the execution fixture is an envelope");
+    envelope.data
+}
+
 /// The fixture's commander cache: 103 has a current appointment, 104 has never been commanded.
 pub fn sample_cache() -> CommanderCache {
     let history_103: Envelope<Vec<crate::wire::UnitCommander>> =
@@ -325,7 +353,7 @@ pub fn state_for(name: &str) -> Option<State> {
     Some(state)
 }
 
-/// The capture bounds for a scene. No ops scene has needed an exception yet, so all eight take the
+/// The capture bounds for a scene. No ops scene has needed an exception yet, so all nine take the
 /// wall's ordinary defaults; when a CI run measures one, its number goes here beside the scene list
 /// it describes.
 pub fn bounds(_name: &str) -> Bounds {

@@ -1,4 +1,5 @@
-//! **The operations screen** — the register, the brief and the chain editor.
+//! **The operations screen** — the register, the brief, the chain editor, the fleet sheet and the
+//! read-only execution surface.
 //!
 //! The screen composes elements; it does not filter (that is [`crate::register::visible`]), it does not
 //! read the wire (that is [`crate::http`]), and it reads no clock. A scene fixes the rows, which is what
@@ -23,6 +24,7 @@ use crate::batch::{
 };
 use crate::brief::Brief;
 use crate::editor::{self, Card as NodeCard, Editor, Kind, Nav};
+use crate::execution;
 use crate::http::WriteError;
 use crate::readiness::{self, CommanderCache, Readiness};
 use crate::register::{self, Loaded, RegisterRow, STATES};
@@ -300,6 +302,7 @@ enum WriteOrigin {
     Edit,
     Commander,
     Advance,
+    Close,
     Canvas,
 }
 
@@ -511,6 +514,9 @@ pub struct State {
     pub readiness_error: Option<String>,
     pub readiness_open: bool,
     pub advance_error: Option<WriteError>,
+    /// The closure confirm, its refusal, and the state the confirm is about.
+    pub close_open: bool,
+    pub close_error: Option<WriteError>,
     /// A hull appointment's answer, off the UI thread.
     appointment_pending: bool,
     appointment_inbox: Option<Receiver<Result<crate::wire::UnitCommander, WriteError>>>,
@@ -569,6 +575,8 @@ impl State {
             readiness_error: None,
             readiness_open: false,
             advance_error: None,
+            close_open: false,
+            close_error: None,
             appointment_pending: false,
             appointment_inbox: None,
             readiness_inbox: None,
@@ -625,6 +633,8 @@ impl State {
         self.readiness_error = None;
         self.readiness_open = false;
         self.advance_error = None;
+        self.close_open = false;
+        self.close_error = None;
         self.fleet = None;
         self.remove_menu = None;
         self.drop = None;
@@ -691,6 +701,9 @@ impl State {
     }
 
     pub fn open_readiness(&mut self) {
+        if self.read_only() {
+            return;
+        }
         self.readiness_open = true;
         self.advance_error = None;
     }
@@ -736,6 +749,60 @@ impl State {
                 state: state.to_string(),
             },
             WriteOrigin::Advance,
+            None,
+            |_| {},
+        );
+    }
+
+    /// Whether the open operation is past the editable rungs.
+    fn read_only(&self) -> bool {
+        self.editor()
+            .is_some_and(|editor| execution::read_only(&editor.detail.state))
+    }
+
+    /// Open the closure confirm from execution. The contract offers no other move at this rung.
+    pub fn open_close(&mut self) {
+        if self.pending_write.is_some() {
+            return;
+        }
+        let can = self
+            .editor()
+            .is_some_and(|editor| execution::can_close(&editor.detail.state));
+        if !can {
+            return;
+        }
+        self.close_open = true;
+        self.close_error = None;
+    }
+
+    pub fn close_close(&mut self) {
+        if self.pending_write.is_some() {
+            return;
+        }
+        self.close_open = false;
+        self.close_error = None;
+    }
+
+    /// `POST /operations/{id}/state {state: "closure"}`. A 200 replaces the whole operation; a 400 or
+    /// 409 stays in the confirm with its sentence.
+    pub fn confirm_close(&mut self) {
+        if self.pending_write.is_some() {
+            return;
+        }
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        if !execution::can_close(&editor.detail.state) {
+            return;
+        }
+        let operation = editor.detail.id;
+        self.close_error = None;
+        self.start_write(
+            WriteRequest::Advance {
+                operation,
+                state: "closure".to_string(),
+            },
+            WriteOrigin::Close,
             None,
             |_| {},
         );
@@ -833,6 +900,9 @@ impl State {
 
     /// Start an add. A post or a slot hangs under the selected node; a root has no parent.
     pub fn open_add(&mut self, kind: NodeFormKind) {
+        if self.read_only() {
+            return;
+        }
         let (parent, parent_name) = match kind {
             NodeFormKind::Root => (None, "Top level".to_string()),
             _ => match self.editor().and_then(Editor::selected_node) {
@@ -854,6 +924,9 @@ impl State {
 
     /// Open the commander picker for an existing post or for the post the add dialog is making.
     pub fn open_commander(&mut self, target: CommanderTarget, target_name: String) {
+        if self.read_only() {
+            return;
+        }
         self.picker = Some(CommanderPicker::new(target, target_name));
         self.picker_offset = [0.0, 0.0];
         self.commander_line.clear();
@@ -869,6 +942,9 @@ impl State {
     /// Open the fleet sheet. The force is fixed once execution begins, so the button is refused
     /// before the request rather than explained after it.
     pub fn open_fleet(&mut self) {
+        if self.read_only() {
+            return;
+        }
         let Some(editor) = self.editor() else {
             return;
         };
@@ -1512,6 +1588,9 @@ impl State {
 
     /// Open the inspector's edit form for the selected node.
     pub fn open_edit(&mut self) {
+        if self.read_only() {
+            return;
+        }
         let Some(node) = self.editor().and_then(Editor::selected_node) else {
             return;
         };
@@ -1577,6 +1656,9 @@ impl State {
 
     /// Delete the selected leaf. A node with children is refused before the request.
     pub fn delete_selected(&mut self) {
+        if self.read_only() {
+            return;
+        }
         let Some(editor) = self.editor() else {
             return;
         };
@@ -1603,6 +1685,9 @@ impl State {
 
     /// Lift the selected node to a root.
     pub fn lift_selected(&mut self) {
+        if self.read_only() {
+            return;
+        }
         let Some(editor) = self.editor() else {
             return;
         };
@@ -1634,6 +1719,9 @@ impl State {
 
     /// Take a hull off the roster. A placed hull is refused before the request.
     pub fn remove_from_roster(&mut self, unit: i64) {
+        if self.read_only() {
+            return;
+        }
         let Some(editor) = self.editor() else {
             return;
         };
@@ -1731,12 +1819,28 @@ impl State {
                             self.commander_line.clear();
                         }
                         self.advance_error = None;
+                        if pending.origin == WriteOrigin::Close {
+                            self.close_open = false;
+                            self.close_error = None;
+                        }
                         if pending.origin != WriteOrigin::Advance {
                             // A tree/roster write can move a hull, place it, or remove it.
                             self.readiness = None;
                             self.readiness_error = None;
                         }
                     }
+                }
+                if self.read_only() {
+                    // Nothing editable survives the rung: the add/edit/commander/fleet dialogs and
+                    // every drag are gone, not disabled.
+                    self.add = None;
+                    self.edit = None;
+                    self.picker = None;
+                    self.commander_line.clear();
+                    self.fleet = None;
+                    self.readiness_open = false;
+                    self.remove_menu = None;
+                    self.drop = None;
                 }
                 self.write_error = None;
                 true
@@ -1777,6 +1881,9 @@ impl State {
                         }
                         WriteOrigin::Advance => {
                             self.advance_error = Some(error.clone());
+                        }
+                        WriteOrigin::Close => {
+                            self.close_error = Some(error.clone());
                         }
                         WriteOrigin::Canvas => {}
                     }
@@ -1858,6 +1965,9 @@ impl State {
     }
 
     pub fn drop_payload(&mut self, payload: &DragPayload, target: DropTarget) {
+        if self.read_only() {
+            return;
+        }
         if self.pending_write.is_some() {
             self.refuse("A change is still saving.");
             return;
@@ -1994,6 +2104,8 @@ impl State {
         self.readiness_error = None;
         self.readiness_open = false;
         self.advance_error = None;
+        self.close_open = false;
+        self.close_error = None;
         self.fleet = None;
         self.remove_menu = None;
         self.drop = None;
@@ -2886,8 +2998,21 @@ fn detail(state: &State, id: i64) -> El {
         .variant(ButtonVariant::Ghost)
         .on_press(|s: &mut State| s.back())
         .build(k);
+    let read_only = execution::read_only(&state_name);
+    let can_close = execution::can_close(&state_name);
+    let pending = state.pending_write.is_some();
     let chip = readiness_chip(state, state_badge_name(state, id));
-    let header = row()
+    // At execution and closure the chip is a state statement, not a door to a gate that cannot open.
+    let chip = if read_only {
+        Badge::new(chip).variant(state_badge(&state_name)).build(k)
+    } else {
+        Button::new(chip)
+            .variant(ButtonVariant::GhostMuted)
+            .help("Readiness")
+            .on_press(|s: &mut State| s.open_readiness())
+            .build(k)
+    };
+    let mut header = row()
         .w_full()
         .items_center()
         .gap(tokens::OPS_GAP)
@@ -2899,18 +3024,22 @@ fn detail(state: &State, id: i64) -> El {
                 .child(text(code).font(tokens::LABEL).color(k.c.text_muted)),
         )
         .child(spacer())
-        .child(
-            Button::new(chip)
-                .variant(ButtonVariant::GhostMuted)
-                .help("Readiness")
-                .on_press(|s: &mut State| s.open_readiness())
-                .build(k),
-        )
+        .child(chip)
         .child(
             Badge::new(state_name)
                 .variant(state_badge(state_badge_name(state, id)))
                 .build(k),
         );
+    if can_close {
+        header = header.child(
+            Button::new("Close…")
+                .variant(ButtonVariant::Neutral)
+                .disabled(pending)
+                .help("Close the operation; closure is final")
+                .on_press(|s: &mut State| s.open_close())
+                .build(k),
+        );
+    }
 
     let mut layer = Vec::new();
     let body = match &state.chain {
@@ -2925,6 +3054,9 @@ fn detail(state: &State, id: i64) -> El {
         .padding(tokens::OPS_PAD)
         .gap(tokens::OPS_GAP)
         .child(header);
+    if read_only {
+        column = column.child(fixed_banner(k));
+    }
     if let Some(error) = &state.write_error {
         column = column.child(refusal_banner(state, error));
     }
@@ -2939,6 +3071,9 @@ fn detail(state: &State, id: i64) -> El {
     }
     if state.edit.is_some() {
         edit_dialog(state, k, &mut layer);
+    }
+    if state.close_open {
+        close_dialog(state, k, &mut layer);
     }
     if state.readiness_open {
         readiness_dialog(state, k, &mut layer);
@@ -2968,19 +3103,20 @@ fn state_badge_name(state: &State, id: i64) -> &str {
 /// The three panes, side by side. The chain takes the room the force and the inspector do not.
 fn editor_body(state: &State, editor: &Editor, layer: &mut Vec<El>) -> El {
     let k = &state.kit;
+    let read_only = execution::read_only(&editor.detail.state);
     row()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(tokens::OPS_GAP)
-        .child(force_pane(state, &editor.detail, layer))
-        .child(chain_pane(state, editor, k))
-        .child(inspector_pane(state, editor, k))
+        .child(force_pane(state, &editor.detail, layer, read_only))
+        .child(chain_pane(state, editor, k, read_only))
+        .child(inspector_pane(state, editor, k, read_only))
 }
 
 /// The force tray: every rostered hull, its hull number and its place in the operation. A row is
 /// a `HullDrag` source; the tray accepts a `NodeDrag` so a hull card can be dragged back to detach.
-fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> El {
+fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>, read_only: bool) -> El {
     let k = &state.kit;
     let force = editor::force(detail);
     let pending = state.pending_write.is_some();
@@ -2992,14 +3128,17 @@ fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> E
         .scroll(ScrollSpec::default())
         .focusable(true)
         .role("list")
-        .label("Force roster")
-        .accepts_payload(|_: &State, payload: &DragPayload| payload.is::<NodeDrag>())
-        .on_payload_hover(|s: &mut State, hover: &PayloadHover, _tx| {
-            s.hover_drop(hover, DropTarget::Tray);
-        })
-        .on_payload_drop(|s: &mut State, payload: &DragPayload, _point, _tx| {
-            s.drop_payload(payload, DropTarget::Tray);
-        });
+        .label("Force roster");
+    if !read_only {
+        list = list
+            .accepts_payload(|_: &State, payload: &DragPayload| payload.is::<NodeDrag>())
+            .on_payload_hover(|s: &mut State, hover: &PayloadHover, _tx| {
+                s.hover_drop(hover, DropTarget::Tray);
+            })
+            .on_payload_drop(|s: &mut State, payload: &DragPayload, _point, _tx| {
+                s.drop_payload(payload, DropTarget::Tray);
+            });
+    }
     for entry in &force.rows {
         let id_unit = entry.id_unit;
         let badge = match entry.status {
@@ -3007,37 +3146,39 @@ fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> E
             editor::ForceStatus::Unplaced => BadgeVariant::Subtle,
             editor::ForceStatus::NoCommander => BadgeVariant::Warning,
         };
-        let menu = Popover::new(format!("force-menu-{id_unit}"))
-            .trigger(
-                Button::new("…")
-                    .variant(ButtonVariant::GhostMuted)
-                    .disabled(pending)
-                    .help("Roster")
-                    .on_press(move |s: &mut State| s.toggle_remove_menu(id_unit))
-                    .build(k),
-            )
-            .width(tokens::OPS_MENU_W)
-            .padding(tokens::GAP)
-            .child(
-                col()
-                    .w_full()
-                    .gap(tokens::CARD_GAP)
-                    .child(
-                        text(format!("Hull {}", entry.hull_label()))
-                            .font(k.ty.caption())
-                            .color(k.c.text_muted),
-                    )
-                    .child(
-                        Button::new("Remove from roster")
-                            .variant(ButtonVariant::Neutral)
-                            .on_press(move |s: &mut State| s.remove_from_roster(id_unit))
-                            .build(k),
-                    ),
-            )
-            .open(state.remove_menu == Some(id_unit))
-            .on_close(|s: &mut State| s.remove_menu = None)
-            .build(k, layer);
-        let row = col()
+        let menu = (!read_only).then(|| {
+            Popover::new(format!("force-menu-{id_unit}"))
+                .trigger(
+                    Button::new("…")
+                        .variant(ButtonVariant::GhostMuted)
+                        .disabled(pending)
+                        .help("Roster")
+                        .on_press(move |s: &mut State| s.toggle_remove_menu(id_unit))
+                        .build(k),
+                )
+                .width(tokens::OPS_MENU_W)
+                .padding(tokens::GAP)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(tokens::CARD_GAP)
+                        .child(
+                            text(format!("Hull {}", entry.hull_label()))
+                                .font(k.ty.caption())
+                                .color(k.c.text_muted),
+                        )
+                        .child(
+                            Button::new("Remove from roster")
+                                .variant(ButtonVariant::Neutral)
+                                .on_press(move |s: &mut State| s.remove_from_roster(id_unit))
+                                .build(k),
+                        ),
+                )
+                .open(state.remove_menu == Some(id_unit))
+                .on_close(|s: &mut State| s.remove_menu = None)
+                .build(k, layer)
+        });
+        let mut line = col()
             .w_full()
             .gap(tokens::OPS_LINE_GAP)
             .padding(tokens::GAP)
@@ -3049,49 +3190,54 @@ fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> E
                 entry.name,
                 entry.hull_label(),
                 entry.status.label()
-            ))
-            .draggable(move |_: &State| Some(DragPayload::new(HullDrag { id_unit })))
-            .drag_preview_label(format!("{} · Hull {}", entry.name, entry.hull_label()))
-            .on_payload_drag_end(|s: &mut State, _outcome, _tx| s.drop = None)
+            ));
+        if !read_only {
+            line = line
+                .draggable(move |_: &State| Some(DragPayload::new(HullDrag { id_unit })))
+                .drag_preview_label(format!("{} · Hull {}", entry.name, entry.hull_label()))
+                .on_payload_drag_end(|s: &mut State, _outcome, _tx| s.drop = None);
+        }
+        let mut top = row()
+            .w_full()
+            .items_center()
+            .gap(tokens::CARD_GAP)
             .child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(tokens::CARD_GAP)
-                    .child(
-                        text(entry.name.clone())
-                            .font(k.ty.ui)
-                            .color(k.c.text_base)
-                            .grow(1.0)
-                            .truncate(),
-                    )
-                    .child(Badge::new(entry.status.label()).variant(badge).build(k))
-                    .child(menu),
+                text(entry.name.clone())
+                    .font(k.ty.ui)
+                    .color(k.c.text_base)
+                    .grow(1.0)
+                    .truncate(),
             )
-            .child(
-                text(format!("Hull {}", entry.hull_label()))
-                    .font(k.ty.caption())
-                    .color(k.c.text_muted),
-            );
-        list = list.child(row);
+            .child(Badge::new(entry.status.label()).variant(badge).build(k));
+        if let Some(menu) = menu {
+            top = top.child(menu);
+        }
+        line = line.child(top).child(
+            text(format!("Hull {}", entry.hull_label()))
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        );
+        list = list.child(line);
     }
-    let wash = if state
-        .drop
-        .as_ref()
-        .is_some_and(|drop| drop.target == DropTarget::Tray)
+    let wash = if !read_only
+        && state
+            .drop
+            .as_ref()
+            .is_some_and(|drop| drop.target == DropTarget::Tray)
     {
         k.c.layer_03
     } else {
         k.c.layer_01
     };
-    let can_add = matches!(detail.state.as_str(), "planning" | "preparation") && !pending;
-    let head = row()
+    let mut head = row()
         .w_full()
         .items_center()
         .gap(tokens::CARD_GAP)
         .child(pane_head(k, "Force", &force.counts_label()))
-        .child(spacer())
-        .child(
+        .child(spacer());
+    if !read_only {
+        let can_add = matches!(detail.state.as_str(), "planning" | "preparation") && !pending;
+        head = head.child(
             Button::new("+ Add hulls")
                 .variant(ButtonVariant::Neutral)
                 .disabled(!can_add)
@@ -3103,6 +3249,7 @@ fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> E
                 .on_press(|s: &mut State| s.open_fleet())
                 .build(k),
         );
+    }
     side_pane(k, tokens::OPS_FORCE_W)
         .fill(wash)
         .child(head)
@@ -3112,11 +3259,11 @@ fn force_pane(state: &State, detail: &OperationDetail, layer: &mut Vec<El>) -> E
 /// The chain canvas and its one focus stop. Pan, zoom, double-click fit and the arrow keys are the
 /// kit's canvas and this screen's map; a press maps into the tree's own points and selects the node
 /// under it.
-fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
+fn chain_pane(state: &State, editor: &Editor, k: &Kit, read_only: bool) -> El {
     let tree = editor::layout(&editor.detail.nodes);
     let cards = editor::cards(&editor.detail.nodes);
     let selected = editor.selected;
-    let hover = state.drop.clone();
+    let hover = if read_only { None } else { state.drop.clone() };
     let commander_line = state.commander_line.clone();
     let note = format!(
         "{} roots · {} nodes",
@@ -3129,6 +3276,7 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
         palette: k.c,
         typography: k.ty,
         radius: k.radius,
+        read_only,
     };
     let canvas = Canvas::scaled(
         |s: &mut State| &mut s.chain_zoom,
@@ -3154,33 +3302,35 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
 
     let pending = state.pending_write.is_some();
     let has_selection = editor.selected.is_some();
-    let toolbar = row()
-        .items_center()
-        .gap(tokens::CARD_GAP)
-        .child(
-            Button::new("+ Post")
-                .variant(ButtonVariant::GhostMuted)
-                .disabled(pending || !has_selection)
-                .help("Add a post under the selected node")
-                .on_press(|s: &mut State| s.open_add(NodeFormKind::Post))
-                .build(k),
-        )
-        .child(
-            Button::new("+ Slot")
-                .variant(ButtonVariant::GhostMuted)
-                .disabled(pending || !has_selection)
-                .help("Add a hull slot under the selected node")
-                .on_press(|s: &mut State| s.open_add(NodeFormKind::Slot))
-                .build(k),
-        )
-        .child(
-            Button::new("+ Root")
-                .variant(ButtonVariant::GhostMuted)
-                .disabled(pending)
-                .help("Add another root")
-                .on_press(|s: &mut State| s.open_add(NodeFormKind::Root))
-                .build(k),
-        );
+    let toolbar = (!read_only).then(|| {
+        row()
+            .items_center()
+            .gap(tokens::CARD_GAP)
+            .child(
+                Button::new("+ Post")
+                    .variant(ButtonVariant::GhostMuted)
+                    .disabled(pending || !has_selection)
+                    .help("Add a post under the selected node")
+                    .on_press(|s: &mut State| s.open_add(NodeFormKind::Post))
+                    .build(k),
+            )
+            .child(
+                Button::new("+ Slot")
+                    .variant(ButtonVariant::GhostMuted)
+                    .disabled(pending || !has_selection)
+                    .help("Add a hull slot under the selected node")
+                    .on_press(|s: &mut State| s.open_add(NodeFormKind::Slot))
+                    .build(k),
+            )
+            .child(
+                Button::new("+ Root")
+                    .variant(ButtonVariant::GhostMuted)
+                    .disabled(pending)
+                    .help("Add another root")
+                    .on_press(|s: &mut State| s.open_add(NodeFormKind::Root))
+                    .build(k),
+            )
+    });
 
     let root_hot = state
         .drop
@@ -3191,48 +3341,48 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
         .as_ref()
         .filter(|drop| drop.target == DropTarget::Root)
         .and_then(|drop| drop.reason.as_deref());
-    let root_strip = el()
-        .w_full()
-        .h(tokens::OPS_ROOT_STRIP_H)
-        .px(tokens::GAP)
-        .items_center()
-        .justify_center()
-        .radius(k.radius.sm)
-        .fill(if root_hot { k.c.layer_03 } else { k.c.layer_01 })
-        .border(
-            tokens::HAIRLINE,
-            root_reason.map(|_| k.c.danger.fg).unwrap_or(if root_hot {
-                k.c.border_focus
-            } else {
-                k.c.border_base
-            }),
-        )
-        .border_dash(tokens::OPS_SLOT_DASH.0, tokens::OPS_SLOT_DASH.1)
-        .accepts_payload(|_: &State, payload: &DragPayload| {
-            payload.is::<NodeDrag>() || payload.is::<HullDrag>()
-        })
-        .on_payload_hover(|s: &mut State, hover: &PayloadHover, _tx| {
-            s.hover_drop(hover, DropTarget::Root);
-        })
-        .on_payload_drop(|s: &mut State, payload: &DragPayload, _point, _tx| {
-            s.drop_payload(payload, DropTarget::Root);
-        })
-        .role("group")
-        .label("Drop a node here to lift it to the top level")
-        .child(
-            text(root_reason.unwrap_or("Drop here to lift a node to the top level"))
-                .font(k.ty.caption())
-                .color(if root_reason.is_some() {
-                    k.c.danger.fg
+    let root_strip = (!read_only).then(|| {
+        el().w_full()
+            .h(tokens::OPS_ROOT_STRIP_H)
+            .px(tokens::GAP)
+            .items_center()
+            .justify_center()
+            .radius(k.radius.sm)
+            .fill(if root_hot { k.c.layer_03 } else { k.c.layer_01 })
+            .border(
+                tokens::HAIRLINE,
+                root_reason.map(|_| k.c.danger.fg).unwrap_or(if root_hot {
+                    k.c.border_focus
                 } else {
-                    k.c.text_muted
+                    k.c.border_base
                 }),
-        );
+            )
+            .border_dash(tokens::OPS_SLOT_DASH.0, tokens::OPS_SLOT_DASH.1)
+            .accepts_payload(|_: &State, payload: &DragPayload| {
+                payload.is::<NodeDrag>() || payload.is::<HullDrag>()
+            })
+            .on_payload_hover(|s: &mut State, hover: &PayloadHover, _tx| {
+                s.hover_drop(hover, DropTarget::Root);
+            })
+            .on_payload_drop(|s: &mut State, payload: &DragPayload, _point, _tx| {
+                s.drop_payload(payload, DropTarget::Root);
+            })
+            .role("group")
+            .label("Drop a node here to lift it to the top level")
+            .child(
+                text(root_reason.unwrap_or("Drop here to lift a node to the top level"))
+                    .font(k.ty.caption())
+                    .color(if root_reason.is_some() {
+                        k.c.danger.fg
+                    } else {
+                        k.c.text_muted
+                    }),
+            )
+    });
 
-    let reason = state
-        .drop
-        .as_ref()
-        .and_then(|drop| drop.reason.clone())
+    let reason = (!read_only)
+        .then(|| state.drop.as_ref().and_then(|drop| drop.reason.clone()))
+        .flatten()
         .or_else(|| {
             state
                 .write_error
@@ -3240,8 +3390,12 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
                 .map(|error| error.message.clone())
         });
     let hint = reason.unwrap_or_else(|| {
-        "Drag to pan · double-click to fit · +/− zoom · drag a node onto another to re-parent it"
-            .to_string()
+        if read_only {
+            "Drag to pan · double-click to fit · +/− zoom".to_string()
+        } else {
+            "Drag to pan · double-click to fit · +/− zoom · drag a node onto another to re-parent it"
+                .to_string()
+        }
     });
     let hint_color = if state
         .drop
@@ -3254,18 +3408,20 @@ fn chain_pane(state: &State, editor: &Editor, k: &Kit) -> El {
         k.c.text_faint
     };
 
-    let pane = side_pane(k, 0.0).grow(1.0).min_w(0.0);
+    let mut head = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::OPS_GAP)
+        .child(pane_head(k, "Chain of command", &note))
+        .child(spacer());
+    if let Some(toolbar) = toolbar {
+        head = head.child(toolbar);
+    }
+    let mut pane = side_pane(k, 0.0).grow(1.0).min_w(0.0).child(head);
+    if let Some(root_strip) = root_strip {
+        pane = pane.child(root_strip);
+    }
     pane.child(
-        row()
-            .w_full()
-            .items_center()
-            .gap(tokens::OPS_GAP)
-            .child(pane_head(k, "Chain of command", &note))
-            .child(spacer())
-            .child(toolbar),
-    )
-    .child(root_strip)
-    .child(
         el().w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -3331,7 +3487,7 @@ fn chain_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The inspector: the selected node's fields, read-only. A hull's commander is marked as inherited
 /// from `unit_commanders`; nothing here is a `Change` or a `Delete`.
-fn inspector_pane(state: &State, editor: &Editor, k: &Kit) -> El {
+fn inspector_pane(state: &State, editor: &Editor, k: &Kit, read_only: bool) -> El {
     let mut pane = side_pane(k, tokens::OPS_INSPECTOR_W)
         .key("chain-inspector")
         .role("region")
@@ -3361,16 +3517,15 @@ fn inspector_pane(state: &State, editor: &Editor, k: &Kit) -> El {
         Kind::Hull => BadgeVariant::Subtle,
         Kind::Slot => BadgeVariant::Warning,
     };
-    pane = pane
-        .child(pane_head(k, "Inspector", "Read-only"))
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .child(Badge::new(kind.label()).variant(variant).build(k))
-                .child(spacer()),
-        )
-        .child(
+    pane = pane.child(pane_head(k, "Inspector", "Read-only")).child(
+        row()
+            .w_full()
+            .items_center()
+            .child(Badge::new(kind.label()).variant(variant).build(k))
+            .child(spacer()),
+    );
+    if !read_only {
+        pane = pane.child(
             row()
                 .w_full()
                 .gap(tokens::CARD_GAP)
@@ -3412,7 +3567,9 @@ fn inspector_pane(state: &State, editor: &Editor, k: &Kit) -> El {
                         .on_press(|s: &mut State| s.delete_selected())
                         .build(k),
                 ),
-        )
+        );
+    }
+    pane = pane
         .child(inspector_field(k, "Name", &node.name))
         .child(inspector_field(
             k,
@@ -3522,6 +3679,8 @@ struct ChainStyle {
     palette: Palette,
     typography: Type,
     radius: Radius,
+    /// Execution and closure draw the tree, not its edits.
+    read_only: bool,
 }
 
 fn chain_content(
@@ -3606,6 +3765,7 @@ fn chain_card(
         palette,
         typography,
         radius,
+        read_only,
     } = style;
     let (fill, edge, ink) = match card.kind {
         Kind::Post => (palette.layer_02, palette.border_strong, palette.text_base),
@@ -3651,19 +3811,21 @@ fn chain_card(
         );
     }
     let id = card.id;
-    body = body
-        .draggable(move |_: &State| Some(DragPayload::new(NodeDrag { id })))
-        .drag_preview_label(card.name.clone())
-        .on_payload_drag_end(|s: &mut State, _outcome, _tx| s.drop = None)
-        .accepts_payload(|_: &State, payload: &DragPayload| {
-            payload.is::<NodeDrag>() || payload.is::<HullDrag>()
-        })
-        .on_payload_hover(move |s: &mut State, hover: &PayloadHover, _tx| {
-            s.hover_drop(hover, DropTarget::Node(id));
-        })
-        .on_payload_drop(move |s: &mut State, payload: &DragPayload, _point, _tx| {
-            s.drop_payload(payload, DropTarget::Node(id));
-        });
+    if !read_only {
+        body = body
+            .draggable(move |_: &State| Some(DragPayload::new(NodeDrag { id })))
+            .drag_preview_label(card.name.clone())
+            .on_payload_drag_end(|s: &mut State, _outcome, _tx| s.drop = None)
+            .accepts_payload(|_: &State, payload: &DragPayload| {
+                payload.is::<NodeDrag>() || payload.is::<HullDrag>()
+            })
+            .on_payload_hover(move |s: &mut State, hover: &PayloadHover, _tx| {
+                s.hover_drop(hover, DropTarget::Node(id));
+            })
+            .on_payload_drop(move |s: &mut State, payload: &DragPayload, _point, _tx| {
+                s.drop_payload(payload, DropTarget::Node(id));
+            });
+    }
     let mut header = row().w_full().gap(tokens::CARD_GAP).items_center().child(
         text(card.name.clone())
             .font(tokens::LABEL)
@@ -4755,6 +4917,94 @@ fn readiness_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
         .width(tokens::OPS_READINESS_W)
         .fit()
         .on_close(|s: &mut State| s.close_readiness())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+}
+
+/// The quiet banner the fixed rungs carry. It names the rule and no time: no operation payload holds
+/// a state-change instant, so "since 09:12" would be invented.
+fn fixed_banner(k: &Kit) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .padding(tokens::GAP)
+        .radius(k.radius.sm)
+        .fill(k.c.layer_02)
+        .border(tokens::HAIRLINE, k.c.border_base)
+        .role("status")
+        .label(execution::FIXED)
+        .child(
+            text(execution::FIXED)
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+}
+
+/// The one move execution offers: closure, confirmed. A refusal stays in the confirm with the fields
+/// Minos named; a 400 `state` is not a page sentence with the field lost.
+fn close_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
+    let pending = state.pending_write.is_some();
+    let mut body = col()
+        .w_full()
+        .gap(tokens::OPS_GAP)
+        .child(
+            text(execution::CONFIRM)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .wrap(),
+        )
+        .child(
+            text("The operation stays readable after closure; it cannot be reopened.")
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        );
+    if let Some(error) = &state.close_error {
+        body = body.child(
+            text(error.message.clone())
+                .font(k.ty.ui_medium)
+                .color(k.c.danger.fg),
+        );
+        for (field, reason) in &error.fields {
+            body = body.child(
+                text(format!("{field}: {reason}"))
+                    .font(k.ty.caption())
+                    .color(k.c.danger.fg),
+            );
+        }
+        for detail in &error.details {
+            body = body.child(
+                text(detail.clone())
+                    .font(k.ty.caption())
+                    .color(k.c.danger.fg),
+            );
+        }
+    }
+    let footer = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .child(spacer())
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .disabled(pending)
+                .on_press(|s: &mut State| s.close_close())
+                .build(k),
+        )
+        .child(
+            Button::new("Close operation")
+                .variant(ButtonVariant::Danger)
+                .disabled(pending)
+                .on_press(|s: &mut State| s.confirm_close())
+                .build(k),
+        );
+    Dialog::new("close-operation", "Close operation?")
+        .open(true)
+        .width(tokens::OPS_DIALOG_W)
+        .fit()
+        .on_close(|s: &mut State| s.close_close())
         .child(body)
         .footer(footer)
         .build(k, layer);
