@@ -21,6 +21,7 @@ use rune_kit::{
 use crate::brief::Brief;
 use crate::editor::{self, Card as NodeCard, Editor, Kind, Nav};
 use crate::http::WriteError;
+use crate::readiness::{self, CommanderCache, Readiness};
 use crate::register::{self, Loaded, RegisterRow, STATES};
 use crate::scene::Scene;
 use crate::wire::{
@@ -117,6 +118,9 @@ pub enum CommanderTarget {
     Node(i64),
     /// Choose the commander for a post the add dialog is about to create.
     NewPost { parent: Option<i64> },
+    /// A hull's standing appointment, read from `unit_commanders`. The tree's rangkap rule does
+    /// not apply here.
+    Unit(i64),
 }
 
 /// The commander dialog: a search, the candidates and their relationship to the target.
@@ -192,6 +196,7 @@ enum WriteOrigin {
     Add,
     Edit,
     Commander,
+    Advance,
     Canvas,
 }
 
@@ -247,6 +252,10 @@ enum WriteRequest {
         operation: i64,
         unit: i64,
     },
+    Advance {
+        operation: i64,
+        state: String,
+    },
 }
 
 impl WriteRequest {
@@ -277,6 +286,9 @@ impl WriteRequest {
             } => client.place_unit(operation, node, unit),
             WriteRequest::Detach { operation, node } => client.detach_unit(operation, node),
             WriteRequest::RemoveUnit { operation, unit } => client.remove_unit(operation, unit),
+            WriteRequest::Advance { operation, state } => {
+                client.advance_operation(operation, &state)
+            }
         }
     }
 }
@@ -390,6 +402,16 @@ pub struct State {
     pub picker: Option<CommanderPicker>,
     /// The picker's movable offset; the scene shifts it right so the lit line is visible.
     pub picker_offset: [f32; 2],
+    /// The open operation's readiness, the cache it was read through, and the panel's state.
+    pub readiness: Option<Readiness>,
+    pub commander_cache: CommanderCache,
+    pub readiness_error: Option<String>,
+    pub readiness_open: bool,
+    pub advance_error: Option<WriteError>,
+    /// A hull appointment's answer, off the UI thread.
+    appointment_pending: bool,
+    appointment_inbox: Option<Receiver<Result<crate::wire::UnitCommander, WriteError>>>,
+    readiness_inbox: Option<Receiver<Result<(Readiness, CommanderCache), String>>>,
     /// The line the selected candidate lights through the tree.
     pub commander_line: Vec<i64>,
     /// The force row whose menu is open.
@@ -434,6 +456,14 @@ impl State {
             edit: None,
             picker: None,
             picker_offset: [0.0, 0.0],
+            readiness: None,
+            commander_cache: CommanderCache::default(),
+            readiness_error: None,
+            readiness_open: false,
+            advance_error: None,
+            appointment_pending: false,
+            appointment_inbox: None,
+            readiness_inbox: None,
             commander_line: Vec::new(),
             remove_menu: None,
             drop: None,
@@ -478,6 +508,11 @@ impl State {
         self.picker = None;
         self.picker_offset = [0.0, 0.0];
         self.commander_line.clear();
+        self.readiness = None;
+        self.commander_cache = CommanderCache::default();
+        self.readiness_error = None;
+        self.readiness_open = false;
+        self.advance_error = None;
         self.remove_menu = None;
         self.drop = None;
     }
@@ -486,6 +521,186 @@ impl State {
     pub fn retry_detail(&mut self) {
         self.chain = Chain::Reading;
         self.chain_zoom = ZoomPan::new();
+    }
+
+    /// Has the open operation asked for readiness and no worker is reading it?
+    fn readiness_if_needed(&mut self) -> bool {
+        if self.readiness.is_some()
+            || self.readiness_error.is_some()
+            || self.readiness_inbox.is_some()
+        {
+            return false;
+        }
+        let Some(editor) = self.editor() else {
+            return false;
+        };
+        let detail = editor.detail.clone();
+        let (tx, rx) = mpsc::channel();
+        self.readiness_inbox = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::http::Client::connect()
+                .and_then(|mut client| {
+                    let mut cache = CommanderCache::default();
+                    let readiness = readiness::read(&mut client, &detail, &mut cache)?;
+                    Ok((readiness, cache))
+                })
+                .map_err(|error| error.message);
+            let _ = tx.send(result);
+        });
+        true
+    }
+
+    fn readiness_answered(&mut self) -> bool {
+        let Some(inbox) = &self.readiness_inbox else {
+            return false;
+        };
+        match inbox.try_recv() {
+            Ok(Ok((readiness, cache))) => {
+                self.readiness = Some(readiness);
+                self.commander_cache = cache;
+                self.readiness_error = None;
+                self.readiness_inbox = None;
+                true
+            }
+            Ok(Err(message)) => {
+                self.readiness_error = Some(message);
+                self.readiness_inbox = None;
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.readiness_error =
+                    Some("the readiness read ended without an answer".to_string());
+                self.readiness_inbox = None;
+                true
+            }
+        }
+    }
+
+    pub fn open_readiness(&mut self) {
+        self.readiness_open = true;
+        self.advance_error = None;
+    }
+
+    pub fn close_readiness(&mut self) {
+        self.readiness_open = false;
+        self.advance_error = None;
+    }
+
+    /// The next rung, with the state that unlocks it.
+    pub fn next_state(&self) -> Option<&'static str> {
+        self.editor()
+            .and_then(|editor| readiness::next_state(&editor.detail.state))
+    }
+
+    /// Can the panel's Advance be pressed?
+    pub fn can_advance(&self) -> bool {
+        let Some(editor) = self.editor() else {
+            return false;
+        };
+        let Some(readiness) = &self.readiness else {
+            return false;
+        };
+        readiness::can_advance(&editor.detail.state, readiness.blocking_count())
+    }
+
+    /// Move one rung. The server decides; this only offers the next state.
+    pub fn advance(&mut self) {
+        if self.pending_write.is_some() || !self.can_advance() {
+            return;
+        }
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let operation = editor.detail.id;
+        let Some(state) = readiness::next_state(&editor.detail.state) else {
+            return;
+        };
+        self.advance_error = None;
+        self.start_write(
+            WriteRequest::Advance {
+                operation,
+                state: state.to_string(),
+            },
+            WriteOrigin::Advance,
+            None,
+            |_| {},
+        );
+    }
+
+    /// Open the people picker for a hull's standing appointment. It is not the post picker's
+    /// rangkap rule; the two are different routes and different rules.
+    pub fn appoint_hull(&mut self, unit: i64, name: String) {
+        self.open_commander(CommanderTarget::Unit(unit), format!("{name}'s commander"));
+    }
+
+    fn start_unit_appointment(&mut self, unit: i64, user: i64) {
+        if self.appointment_pending {
+            return;
+        }
+        self.appointment_pending = true;
+        if let Some(picker) = &mut self.picker {
+            picker.error = None;
+            picker.fields.clear();
+        }
+        let (tx, rx) = mpsc::channel();
+        self.appointment_inbox = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::http::Client::connect()
+                .map_err(WriteError::from)
+                .and_then(|mut client| client.appoint_unit_commander(unit, user, ""));
+            let _ = tx.send(result);
+        });
+    }
+
+    fn appointment_answered(&mut self) -> bool {
+        let Some(inbox) = &self.appointment_inbox else {
+            return false;
+        };
+        match inbox.try_recv() {
+            Ok(Ok(commander)) => {
+                self.appointment_pending = false;
+                self.appointment_inbox = None;
+                self.commander_cache.appointed(&commander);
+                let detail = if let Some(editor) = self.editor_mut() {
+                    if let Some(node) =
+                        editor::find_unit_mut(&mut editor.detail.nodes, commander.id_unit)
+                    {
+                        node.id_commander = Some(commander.id_user);
+                        node.commander_name = Some(commander.user_name.clone());
+                    }
+                    Some(editor.detail.clone())
+                } else {
+                    None
+                };
+                if let Some(detail) = detail {
+                    self.readiness = Some(readiness::from_cache(&detail, &self.commander_cache));
+                }
+                self.picker = None;
+                self.commander_line.clear();
+                self.readiness_error = None;
+                self.advance_error = None;
+                true
+            }
+            Ok(Err(error)) => {
+                self.appointment_pending = false;
+                self.appointment_inbox = None;
+                if let Some(picker) = &mut self.picker {
+                    picker.error = Some(error.message.clone());
+                    picker.fields = error.fields.clone();
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.appointment_pending = false;
+                self.appointment_inbox = None;
+                if let Some(picker) = &mut self.picker {
+                    picker.error = Some("the appointment ended without an answer".to_string());
+                }
+                true
+            }
+        }
     }
 
     /// The open editor, if the detail has answered.
@@ -590,11 +805,23 @@ impl State {
             CommanderTarget::NewPost { parent } => {
                 editor::classify_new_post(&editor.detail.nodes, parent, person)
             }
+            CommanderTarget::Unit(_) => return None,
         })
     }
 
     /// Preview a candidate: the tree lights the person's line and the target on it.
     pub fn preview_commander(&mut self, person: i64) {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| matches!(picker.target, CommanderTarget::Unit(_)))
+        {
+            if let Some(picker) = &mut self.picker {
+                picker.selected = Some(person);
+            }
+            self.commander_line.clear();
+            return;
+        }
         let Some(rank) = self.commander_rank(person) else {
             return;
         };
@@ -676,6 +903,9 @@ impl State {
                     form.fields.remove("id_commander");
                 }
                 self.close_commander();
+            }
+            CommanderTarget::Unit(unit) => {
+                self.start_unit_appointment(unit, user.id);
             }
             CommanderTarget::Node(node) => {
                 let Some(editor) = self.editor() else {
@@ -976,6 +1206,12 @@ impl State {
                             self.picker = None;
                             self.commander_line.clear();
                         }
+                        self.advance_error = None;
+                        if pending.origin != WriteOrigin::Advance {
+                            // A tree/roster write can move a hull, place it, or remove it.
+                            self.readiness = None;
+                            self.readiness_error = None;
+                        }
                     }
                 }
                 self.write_error = None;
@@ -1014,6 +1250,9 @@ impl State {
                                 picker.error = Some(error.message.clone());
                                 picker.fields = error.fields.clone();
                             }
+                        }
+                        WriteOrigin::Advance => {
+                            self.advance_error = Some(error.clone());
                         }
                         WriteOrigin::Canvas => {}
                     }
@@ -1226,6 +1465,11 @@ impl State {
         self.edit = None;
         self.picker = None;
         self.commander_line.clear();
+        self.readiness = None;
+        self.commander_cache = CommanderCache::default();
+        self.readiness_error = None;
+        self.readiness_open = false;
+        self.advance_error = None;
         self.remove_menu = None;
         self.drop = None;
     }
@@ -1317,6 +1561,10 @@ impl State {
                 if self.screen == Screen::Operation(id) {
                     self.chain = Chain::Ready(Box::new(Editor::new(detail)));
                     self.chain_zoom = ZoomPan::new();
+                    self.readiness = None;
+                    self.commander_cache = CommanderCache::default();
+                    self.readiness_error = None;
+                    self.advance_error = None;
                 }
                 true
             }
@@ -1351,6 +1599,9 @@ impl State {
                     .push(register::row_from_detail(detail.clone(), &self.helpers));
                 self.refilter();
                 self.form = Form::new(self.viewpoint.as_ref());
+                self.readiness = Some(readiness::from_cache(&detail, &CommanderCache::default()));
+                self.commander_cache = CommanderCache::default();
+                self.readiness_error = None;
                 self.chain = Chain::Ready(Box::new(Editor::new(detail)));
                 self.chain_zoom = ZoomPan::new();
                 self.screen = Screen::Operation(id);
@@ -1417,7 +1668,10 @@ fn poll(state: &mut State, _elapsed: f64, _tx: &mut rune::Tx) -> bool {
     let detail = state.detail_answered();
     let users = state.users_answered();
     let wrote = state.write_answered();
-    asked || read || created || detail || users || wrote
+    let readiness = state.readiness_if_needed();
+    let ready = state.readiness_answered();
+    let appointment = state.appointment_answered();
+    asked || read || created || detail || users || wrote || readiness || ready || appointment
 }
 
 /// One screen or the other.
@@ -1539,6 +1793,11 @@ fn register(state: &State) -> El {
     .column(TableColumn::new("state", "STATE").flex(0.7))
     .column(TableColumn::new("window", "WINDOW").flex(1.3))
     .column(
+        TableColumn::new("ready", "READY")
+            .flex(0.8)
+            .align(Align::End),
+    )
+    .column(
         TableColumn::new("placed", "PLACED")
             .flex(0.5)
             .align(Align::End),
@@ -1574,6 +1833,14 @@ fn register(state: &State) -> El {
                     .build(k),
             ),
             "window" => rune_kit::Cell::text(row.window_label()),
+            "ready" => {
+                let variant = match row.blocking {
+                    Some(0) => BadgeVariant::Success,
+                    Some(_) => BadgeVariant::Warning,
+                    None => BadgeVariant::Subtle,
+                };
+                rune_kit::Cell::el(Badge::new(row.readiness_label()).variant(variant).build(k))
+            }
             "placed" => rune_kit::Cell::text(row.placed_label()),
             _ => rune_kit::Cell::text(""),
         }
@@ -2078,6 +2345,7 @@ fn detail(state: &State, id: i64) -> El {
         .variant(ButtonVariant::Ghost)
         .on_press(|s: &mut State| s.back())
         .build(k);
+    let chip = readiness_chip(state, state_badge_name(state, id));
     let header = row()
         .w_full()
         .items_center()
@@ -2090,6 +2358,13 @@ fn detail(state: &State, id: i64) -> El {
                 .child(text(code).font(tokens::LABEL).color(k.c.text_muted)),
         )
         .child(spacer())
+        .child(
+            Button::new(chip)
+                .variant(ButtonVariant::GhostMuted)
+                .help("Readiness")
+                .on_press(|s: &mut State| s.open_readiness())
+                .build(k),
+        )
         .child(
             Badge::new(state_name)
                 .variant(state_badge(state_badge_name(state, id)))
@@ -2123,6 +2398,9 @@ fn detail(state: &State, id: i64) -> El {
     }
     if state.edit.is_some() {
         edit_dialog(state, k, &mut layer);
+    }
+    if state.readiness_open {
+        readiness_dialog(state, k, &mut layer);
     }
     if state.picker.is_some() {
         commander_dialog(state, k, &mut layer);
@@ -2964,11 +3242,12 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
         .focusable(true)
         .role("list")
         .label("Commander candidates");
+    let unit_target = matches!(picker.target, CommanderTarget::Unit(_));
     for user in &picker.users {
-        let Some(rank) = state.commander_rank(user.id) else {
-            continue;
-        };
-        let elsewhere = rank.relation == editor::CommanderRelation::Elsewhere;
+        let rank = state.commander_rank(user.id);
+        let elsewhere = rank
+            .as_ref()
+            .is_some_and(|rank| rank.relation == editor::CommanderRelation::Elsewhere);
         let selected = picker.selected == Some(user.id);
         let id = user.id;
         let meta = [user.pangkat.clone(), user.nrp.clone(), user.jabatan.clone()]
@@ -2977,15 +3256,25 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
             .filter(|part| !part.trim().is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        let relation = match rank.relation {
-            editor::CommanderRelation::Free => "Free · appointable anywhere".to_string(),
-            editor::CommanderRelation::OnChain => {
-                "On this chain · keeps one vertical line".to_string()
+        let relation = if unit_target {
+            "Standing hull appointment".to_string()
+        } else {
+            match rank
+                .as_ref()
+                .expect("a post picker classifies every candidate")
+                .relation
+            {
+                editor::CommanderRelation::Free => "Free · appointable anywhere".to_string(),
+                editor::CommanderRelation::OnChain => {
+                    "On this chain · keeps one vertical line".to_string()
+                }
+                editor::CommanderRelation::Elsewhere => format!(
+                    "Commands {} · not on this chain",
+                    rank.as_ref()
+                        .and_then(|rank| rank.branch.as_deref())
+                        .unwrap_or("another branch")
+                ),
             }
-            editor::CommanderRelation::Elsewhere => format!(
-                "Commands {} · not on this chain",
-                rank.branch.as_deref().unwrap_or("another branch")
-            ),
         };
         let mut row = col()
             .w_full()
@@ -3017,13 +3306,18 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
                     )
                     .child(text(meta).font(k.ty.caption()).color(k.c.text_muted)),
             )
-            .child(text(relation).font(k.ty.caption()).color(if elsewhere {
-                k.c.danger.fg
-            } else if rank.relation == editor::CommanderRelation::OnChain {
-                k.c.success.fg
-            } else {
-                k.c.text_muted
-            }));
+            .child(
+                text(relation).font(k.ty.caption()).color(if elsewhere {
+                    k.c.danger.fg
+                } else if rank
+                    .as_ref()
+                    .is_some_and(|rank| rank.relation == editor::CommanderRelation::OnChain)
+                {
+                    k.c.success.fg
+                } else {
+                    k.c.text_muted
+                }),
+            );
         if elsewhere {
             row = row.layer_opacity(0.5);
         } else {
@@ -3035,9 +3329,13 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
     }
 
     let selected_ok = picker.selected.is_some_and(|id| {
-        state
-            .commander_rank(id)
-            .is_some_and(|rank| rank.relation != editor::CommanderRelation::Elsewhere)
+        if unit_target {
+            true
+        } else {
+            state
+                .commander_rank(id)
+                .is_some_and(|rank| rank.relation != editor::CommanderRelation::Elsewhere)
+        }
     });
     let mut body = col()
         .w_full()
@@ -3056,13 +3354,15 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
                 .color(k.c.text_muted),
         );
     }
-    body = body.child(
-        text(
-            "A post always names a commander. To make it a hull slot, delete the post and add a slot.",
-        )
-        .font(k.ty.caption())
-        .color(k.c.text_faint),
-    );
+    if !unit_target {
+        body = body.child(
+            text(
+                "A post always names a commander. To make it a hull slot, delete the post and add a slot.",
+            )
+            .font(k.ty.caption())
+            .color(k.c.text_faint),
+        );
+    }
     if let Some(error) = &picker.error {
         body = body.child(
             text(error.clone())
@@ -3070,9 +3370,9 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
                 .color(k.c.danger.fg),
         );
     }
-    if let Some(reason) = picker.fields.get("id_commander") {
+    for (field, reason) in &picker.fields {
         body = body.child(
-            text(format!("id_commander: {reason}"))
+            text(format!("{field}: {reason}"))
                 .font(k.ty.caption())
                 .color(k.c.danger.fg),
         );
@@ -3080,7 +3380,7 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
 
     let (verb, variant) = match picker.target {
         CommanderTarget::NewPost { .. } => ("Choose", ButtonVariant::Neutral),
-        CommanderTarget::Node(_) => ("Appoint", ButtonVariant::Contrast),
+        CommanderTarget::Node(_) | CommanderTarget::Unit(_) => ("Appoint", ButtonVariant::Contrast),
     };
     let footer = row()
         .w_full()
@@ -3108,6 +3408,261 @@ fn commander_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
             s.picker_offset = at
         })
         .on_close(|s: &mut State| s.close_commander())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
+}
+
+/// The editor's readiness chip: the state's word when it is running or closed, otherwise the
+/// blocking count or `Ready`.
+fn readiness_chip(state: &State, state_name: &str) -> String {
+    match state_name {
+        "execution" => "Running".to_string(),
+        "closure" => "Closed".to_string(),
+        _ => match &state.readiness {
+            Some(readiness) => readiness.chip_label(),
+            None if state.readiness_error.is_some() => "Readiness ?".to_string(),
+            None => "Readiness".to_string(),
+        },
+    }
+}
+
+/// The readiness panel. MUST FIX blocks preparation; CAN WAIT is the unplaced roster and never
+/// blocks. The two lists stay apart all the way to the footer.
+fn readiness_dialog(state: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(editor) = state.editor() else {
+        return;
+    };
+    let state_name = editor.detail.state.clone();
+    let pending = state.pending_write.is_some() || state.appointment_pending;
+    let Some(readiness) = &state.readiness else {
+        let message = state
+            .readiness_error
+            .clone()
+            .unwrap_or_else(|| "Reading readiness…".to_string());
+        Dialog::new("readiness", "Readiness")
+            .open(true)
+            .width(tokens::OPS_READINESS_W)
+            .fit()
+            .on_close(|s: &mut State| s.close_readiness())
+            .child(
+                col()
+                    .w_full()
+                    .gap(tokens::OPS_GAP)
+                    .child(text(message).font(k.ty.ui).color(k.c.text_muted)),
+            )
+            .footer(
+                row().w_full().items_center().child(spacer()).child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.close_readiness())
+                        .build(k),
+                ),
+            )
+            .build(k, layer);
+        return;
+    };
+
+    let mut must_fix = col()
+        .w_full()
+        .max_h(tokens::OPS_READINESS_LIST_H)
+        .gap(tokens::CARD_GAP)
+        .scroll(ScrollSpec::default())
+        .focusable(true)
+        .role("list")
+        .label("Hulls with no commander");
+    if readiness.blocking.is_empty() {
+        must_fix = must_fix.child(
+            text("Every rostered hull has a current commander.")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    for hull in &readiness.blocking {
+        let unit = hull.id_unit;
+        let name = hull.name.clone();
+        must_fix = must_fix.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(tokens::CARD_GAP)
+                .padding(tokens::GAP)
+                .radius(k.radius.sm)
+                .fill(k.c.danger.bg)
+                .border(tokens::HAIRLINE, k.c.danger.border)
+                .role("listitem")
+                .label(format!("{}, {}", hull.name, hull.hull_label()))
+                .child(
+                    col()
+                        .gap(tokens::OPS_LINE_GAP)
+                        .grow(1.0)
+                        .child(
+                            text(hull.name.clone())
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base),
+                        )
+                        .child(
+                            text(hull.hull_label())
+                                .font(k.ty.caption())
+                                .color(k.c.text_muted),
+                        ),
+                )
+                .child(
+                    Button::new("Appoint")
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(pending)
+                        .on_press(move |s: &mut State| s.appoint_hull(unit, name.clone()))
+                        .build(k),
+                ),
+        );
+    }
+
+    let mut can_wait = col()
+        .w_full()
+        .max_h(tokens::OPS_READINESS_LIST_H)
+        .gap(tokens::CARD_GAP)
+        .scroll(ScrollSpec::default())
+        .focusable(true)
+        .role("list")
+        .label("Unplaced rostered hulls");
+    if readiness.advisory.is_empty() {
+        can_wait = can_wait.child(
+            text("Every rostered hull is in the tree.")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    for hull in &readiness.advisory {
+        can_wait = can_wait.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(tokens::CARD_GAP)
+                .padding(tokens::GAP)
+                .radius(k.radius.sm)
+                .fill(k.c.layer_02)
+                .role("listitem")
+                .label(format!("{}, {}", hull.name, hull.hull_label()))
+                .child(
+                    text(hull.name.clone())
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .grow(1.0),
+                )
+                .child(
+                    text(hull.hull_label())
+                        .font(k.ty.caption())
+                        .color(k.c.text_muted),
+                ),
+        );
+    }
+
+    let mut body = col()
+        .w_full()
+        .gap(tokens::OPS_GAP)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    text("MUST FIX")
+                        .font(k.ty.small_medium)
+                        .color(k.c.danger.fg),
+                )
+                .child(spacer())
+                .child(
+                    text(format!("{} blocking", readiness.blocking.len()))
+                        .font(k.ty.caption())
+                        .color(k.c.text_muted),
+                ),
+        )
+        .child(
+            text("preparation is refused until each one has one.")
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+        .child(must_fix)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    text("CAN WAIT")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(spacer())
+                .child(
+                    text(format!("{} unplaced", readiness.advisory.len()))
+                        .font(k.ty.caption())
+                        .color(k.c.text_muted),
+                ),
+        )
+        .child(
+            text("they can join the tree while the operation is prepared.")
+                .font(k.ty.caption())
+                .color(k.c.text_muted),
+        )
+        .child(can_wait);
+    if let Some(error) = &state.advance_error {
+        body = body.child(
+            text(error.message.clone())
+                .font(k.ty.ui_medium)
+                .color(k.c.danger.fg),
+        );
+        for (field, reason) in &error.fields {
+            body = body.child(
+                text(format!("{field}: {reason}"))
+                    .font(k.ty.caption())
+                    .color(k.c.danger.fg),
+            );
+        }
+        for hull in &error.details {
+            body = body.child(
+                text(format!("Uncommanded: {hull}"))
+                    .font(k.ty.caption())
+                    .color(k.c.danger.fg),
+            );
+        }
+    }
+
+    let next = readiness::next_state(&state_name);
+    let can = state.can_advance() && !pending;
+    let mut footer = row()
+        .w_full()
+        .items_center()
+        .gap(tokens::CARD_GAP)
+        .child(
+            text(readiness.fix_label())
+                .font(k.ty.caption())
+                .color(if readiness.ready() {
+                    k.c.success.fg
+                } else {
+                    k.c.danger.fg
+                }),
+        )
+        .child(spacer());
+    if let Some(next) = next {
+        footer = footer.child(
+            Button::new(format!("Advance to {next}"))
+                .variant(ButtonVariant::Contrast)
+                .disabled(!can)
+                .on_press(|s: &mut State| s.advance())
+                .build(k),
+        );
+    }
+    footer = footer.child(
+        Button::new("Cancel")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State| s.close_readiness())
+            .build(k),
+    );
+
+    Dialog::new("readiness", "Readiness")
+        .open(true)
+        .width(tokens::OPS_READINESS_W)
+        .fit()
+        .on_close(|s: &mut State| s.close_readiness())
         .child(body)
         .footer(footer)
         .build(k, layer);

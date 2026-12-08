@@ -921,6 +921,22 @@ pub fn find_unit(nodes: &[OperationNodeSummary], id_unit: i64) -> Option<&Operat
     None
 }
 
+/// The first node that holds a hull, mutably.
+pub fn find_unit_mut(
+    nodes: &mut [OperationNodeSummary],
+    id_unit: i64,
+) -> Option<&mut OperationNodeSummary> {
+    for node in nodes {
+        if node.id_unit == Some(id_unit) {
+            return Some(node);
+        }
+        if let Some(found) = find_unit_mut(&mut node.children, id_unit) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// Whether `id` is inside `ancestor`'s subtree (not counting the ancestor itself).
 pub fn is_descendant(nodes: &[OperationNodeSummary], ancestor: i64, id: i64) -> bool {
     fn walk(nodes: &[OperationNodeSummary], id: i64) -> bool {

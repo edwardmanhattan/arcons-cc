@@ -19,6 +19,8 @@ pub struct RegisterRow {
     pub summary: OperationSummary,
     pub branch: String,
     pub placed: Option<(usize, usize)>,
+    /// Hulls with no current commander, or `None` when the readiness read failed.
+    pub blocking: Option<usize>,
 }
 
 impl RegisterRow {
@@ -26,6 +28,16 @@ impl RegisterRow {
     pub fn placed_label(&self) -> String {
         match self.placed {
             Some((placed, rostered)) => format!("{placed} / {rostered}"),
+            None => "—".to_string(),
+        }
+    }
+
+    /// The readiness column: `Ready`, `3 to fix`, or a dash when it could not be read. The list has
+    /// no counts of its own; this comes from the same cache the readiness panel uses.
+    pub fn readiness_label(&self) -> String {
+        match self.blocking {
+            Some(0) => "Ready".to_string(),
+            Some(count) => format!("{count} to fix"),
             None => "—".to_string(),
         }
     }
@@ -132,15 +144,23 @@ pub fn read(client: &mut Client) -> Result<Loaded, Failure> {
         .ok()
         .filter(|view| view.latitude.is_some() && view.longitude.is_some());
     let mut rows = Vec::with_capacity(summaries.len());
+    let mut cache = crate::readiness::CommanderCache::default();
     for summary in summaries {
-        let placed = client
-            .operation(summary.id)
-            .ok()
-            .map(|detail| (count_placed(&detail.nodes), detail.units.len()));
+        let (placed, blocking) = match client.operation(summary.id) {
+            Ok(detail) => {
+                let counts = (count_placed(&detail.nodes), detail.units.len());
+                let blocking = crate::readiness::read(client, &detail, &mut cache)
+                    .ok()
+                    .map(|readiness| readiness.blocking_count());
+                (Some(counts), blocking)
+            }
+            Err(_) => (None, None),
+        };
         rows.push(RegisterRow {
             branch: branch_name(&summary, &helpers),
             summary,
             placed,
+            blocking,
         });
     }
     Ok(Loaded {
@@ -170,6 +190,7 @@ pub fn row_from_detail(detail: OperationDetail, helpers: &Helpers) -> RegisterRo
         branch: branch_name(&summary, helpers),
         summary,
         placed: Some((count_placed(&detail.nodes), detail.units.len())),
+        blocking: Some(0),
     }
 }
 
