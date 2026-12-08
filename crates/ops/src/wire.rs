@@ -18,6 +18,97 @@ pub struct Envelope<T> {
     pub data: T,
 }
 
+/// The pagination block of a list response. `has_next_page` is the sheet's condition; `total_pages`
+/// is the sentence the operator reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Pagination {
+    pub total_records: u64,
+    pub total_pages: u32,
+    pub page_size: u32,
+    pub current_page: u32,
+    pub has_next_page: bool,
+    #[serde(default)]
+    pub has_previous_page: bool,
+}
+
+/// A list envelope: the rows and the pagination block that describes the page they came from. A
+/// missing block is not a default page; the caller refuses it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PagedEnvelope<T> {
+    pub status_code: u16,
+    pub message: String,
+    pub data: T,
+    #[serde(default)]
+    pub metadata: Option<Pagination>,
+}
+
+/// `GET /units` — one row of the CMS fleet register. Only the fields the sheet draws are modelled;
+/// the route's specification, photograph and measurements are not this screen's question.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FleetUnit {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub hull_number: Option<String>,
+    #[serde(default)]
+    pub unit_class: Option<UnitClassRef>,
+    #[serde(default)]
+    pub service_branch: Option<HelperRow>,
+}
+
+impl FleetUnit {
+    /// The hull number as the sheet draws it: a dash when the CMS has none, never a blank.
+    pub fn hull_label(&self) -> String {
+        self.hull_number.clone().unwrap_or_else(|| "—".to_string())
+    }
+
+    /// The class and the branch, the two columns the operator filters by. A missing part is absent,
+    /// not an empty string.
+    pub fn class_branch_label(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(class) = &self.unit_class {
+            parts.push(class.name.clone());
+        }
+        if let Some(branch) = &self.service_branch {
+            parts.push(branch.name.clone());
+        }
+        if parts.is_empty() {
+            "No class or branch".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
+
+/// One unit class, as the fleet filter and the fleet row name it. The list carries the full class;
+/// the sheet needs its identity and its name.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UnitClassRef {
+    pub id: i64,
+    pub name: String,
+}
+
+/// `POST /operations/{id}/units` — the receipt the rows read. `added` is an insertion claim;
+/// `already_present` is arithmetic, not a failure. The route is idempotent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct RosterReceipt {
+    #[serde(default)]
+    pub added: Vec<i64>,
+    #[serde(default)]
+    pub already_present: Vec<i64>,
+}
+
+/// The batch answer: the whole operation **and** the receipt. `data` is the operation; the receipt is
+/// the envelope's `metadata`, which is why this route cannot use the ordinary [`Envelope`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct RosterEnvelope {
+    pub status_code: u16,
+    pub message: String,
+    pub data: OperationDetail,
+    #[serde(default)]
+    pub metadata: Option<RosterReceipt>,
+}
+
 /// `GET /operations` — a live operation, without its tree or roster.
 #[derive(Debug, Clone, Deserialize)]
 pub struct OperationSummary {
@@ -232,7 +323,7 @@ pub struct Helpers {
 }
 
 /// One row of a lookup table. `id_name` is the Indonesian label, not an identifier.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HelperRow {
     pub id: i64,
     pub name: String,

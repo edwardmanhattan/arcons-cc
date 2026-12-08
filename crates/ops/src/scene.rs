@@ -1,17 +1,21 @@
 //! **The named states a capture renders** — the operations app's side of Rune's `AppSpec::scenes`.
 //!
 //! A scene is `&'static [(&'static str, fn(&mut State))]`, exactly as on the wall and the desk. The
-//! register, the brief, the chain editor, the commander picker and readiness are the screens so far;
-//! later tickets add the batch and execution.
+//! register, the brief, the chain editor, the commander picker, readiness and the batch are the
+//! screens so far; a later ticket adds execution.
 
 use arcons_cc::verify::Bounds;
 use serde::Deserialize;
 
+use crate::batch::{self, FleetPage, PlacementResult, PlannedUnit, Selection};
 use crate::editor::Editor;
 use crate::readiness::{self, CommanderCache};
 use crate::register::{RegisterRow, branch_name, branch_options};
-use crate::ui::{Chain, CommanderPicker, CommanderTarget, Form, Screen, State};
-use crate::wire::{Envelope, Helpers, OperationSummary, OperationType, UserSummary};
+use crate::ui::{Chain, CommanderPicker, CommanderTarget, FleetSheet, Form, Screen, State};
+use crate::wire::{
+    Envelope, FleetUnit, Helpers, OperationSummary, OperationType, PagedEnvelope, RosterEnvelope,
+    RosterReceipt, UnitClassRef, UserSummary,
+};
 
 /// One scene: a name and the function that builds its state.
 pub type Scene = (&'static str, fn(&mut State));
@@ -24,6 +28,8 @@ pub const SCENES: &[Scene] = &[
     ("chain-edited", chain_edited),
     ("commander-picker", commander_picker),
     ("readiness", readiness_scene),
+    ("add-hulls", add_hulls),
+    ("add-results", add_results),
 ];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
@@ -37,6 +43,9 @@ const OPERATION_1: &str = include_str!("../../../fixtures/ops/operation-1.json")
 const USERS: &str = include_str!("../../../fixtures/ops/users.json");
 const COMMANDER_103: &str = include_str!("../../../fixtures/ops/unit-103-commander.json");
 const COMMANDER_104: &str = include_str!("../../../fixtures/ops/unit-104-commander.json");
+const UNITS_PAGE_1: &str = include_str!("../../../fixtures/ops/units-page-1.json");
+const UNIT_CLASSES: &str = include_str!("../../../fixtures/ops/unit-classes.json");
+const BATCH_ADDED: &str = include_str!("../../../fixtures/ops/batch-added.json");
 
 /// The scenes' fixed sample. Every value is a value, not a reading: the capture is the same picture on
 /// every machine.
@@ -164,6 +173,126 @@ fn readiness_scene(state: &mut State) {
     }
 }
 
+/// The fleet sheet over the recorded detail: the four rostered hulls are dashed and disabled, two
+/// available hulls are checked, and the destination is `Gugus 1`. The primary says what it will do:
+/// add the two and place them.
+fn add_hulls(state: &mut State) {
+    *state = sample();
+    let detail = sample_detail();
+    state.screen = Screen::Operation(1);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
+    state.fleet_classes = sample_classes();
+    let page = sample_fleet_page();
+    let mut sheet = FleetSheet::new();
+    sheet.units = page.units;
+    sheet.page = page.pagination.current_page;
+    sheet.pagination = Some(page.pagination);
+    for id in [105, 106] {
+        if let Some(unit) = sheet.units.iter().find(|unit| unit.id == id).cloned() {
+            sheet
+                .toggle(&unit)
+                .expect("two hulls are well under the cap");
+        }
+    }
+    sheet.under_post = true;
+    sheet.post = Some(2);
+    sheet.post_name = Some("Gugus 1".to_string());
+    state.fleet = Some(sheet);
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(2);
+    }
+}
+
+/// The same sheet after a partial run: KRI V is placed, KRI U was refused, and KRI Y was already in
+/// the tree under `Gugus 2`, so its row offers Show. The roster add is kept; the counts behind the
+/// sheet are the post-batch operation's.
+fn add_results(state: &mut State) {
+    *state = sample();
+    let (detail, receipt) = sample_batch();
+    let id = detail.id;
+    state.screen = Screen::Operation(id);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
+    state.fleet_classes = sample_classes();
+    let chosen = [102, 105, 106]
+        .into_iter()
+        .map(|id| {
+            let unit = detail
+                .units
+                .iter()
+                .find(|unit| unit.id_unit == id)
+                .expect("the fixture's roster");
+            PlannedUnit {
+                id_unit: unit.id_unit,
+                name: unit.name.clone(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let placements = vec![
+        (
+            102,
+            PlacementResult::AlreadyInTree {
+                post: Some("Gugus 2".to_string()),
+                node: 5,
+            },
+        ),
+        (
+            105,
+            PlacementResult::Placed {
+                post: "Gugus 1".to_string(),
+            },
+        ),
+        (
+            106,
+            PlacementResult::NotPlaced {
+                reason: "the request was refused (409)".to_string(),
+            },
+        ),
+    ];
+    let mut sheet = FleetSheet::new();
+    sheet.units = sample_fleet_page().units;
+    sheet.pagination = Some(sample_fleet_page().pagination);
+    sheet.chosen = chosen.clone();
+    sheet.selected = Selection::from_ids(chosen.iter().map(|unit| unit.id_unit));
+    sheet.rows = batch::rows(&chosen, &receipt, &placements);
+    sheet.receipt = Some(receipt);
+    sheet.results = true;
+    sheet.under_post = true;
+    sheet.post = Some(2);
+    sheet.post_name = Some("Gugus 1".to_string());
+    state.fleet = Some(sheet);
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(7);
+    }
+}
+
+/// One recorded fleet page: the CMS register's rows and its pagination block.
+pub fn sample_fleet_page() -> FleetPage {
+    let envelope: PagedEnvelope<Vec<FleetUnit>> =
+        serde_json::from_str(UNITS_PAGE_1).expect("the fleet page fixture");
+    FleetPage {
+        units: envelope.data,
+        pagination: envelope.metadata.expect("the fleet page describes itself"),
+    }
+}
+
+/// The class vocabulary the fleet filter offers.
+pub fn sample_classes() -> Vec<UnitClassRef> {
+    let envelope: PagedEnvelope<Vec<UnitClassRef>> =
+        serde_json::from_str(UNIT_CLASSES).expect("the class fixture");
+    envelope.data
+}
+
+/// The batch's recorded answer: the operation after the roster add and the receipt the rows read.
+pub fn sample_batch() -> (crate::wire::OperationDetail, RosterReceipt) {
+    let envelope: RosterEnvelope = serde_json::from_str(BATCH_ADDED).expect("the batch fixture");
+    (
+        envelope.data,
+        envelope.metadata.expect("the batch answer's receipt"),
+    )
+}
+
 /// The fixture's commander cache: 103 has a current appointment, 104 has never been commanded.
 pub fn sample_cache() -> CommanderCache {
     let history_103: Envelope<Vec<crate::wire::UnitCommander>> =
@@ -196,7 +325,7 @@ pub fn state_for(name: &str) -> Option<State> {
     Some(state)
 }
 
-/// The capture bounds for a scene. No ops scene has needed an exception yet, so all six take the
+/// The capture bounds for a scene. No ops scene has needed an exception yet, so all eight take the
 /// wall's ordinary defaults; when a CI run measures one, its number goes here beside the scene list
 /// it describes.
 pub fn bounds(_name: &str) -> Bounds {

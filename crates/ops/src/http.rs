@@ -16,11 +16,13 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
+use crate::batch::{FleetPage, FleetQuery};
 use crate::deployment::Deployment;
 use crate::wire::{
-    CreateNode, CreateOperation, Envelope, Helpers, NodeCommander, NodeParent, NodeUnit,
-    OperationDetail, OperationState, OperationSummary, OperationType, PatchNode, RosterUnits,
-    UnitCommander, UnitCommanderAssignment, UserSummary, Viewpoint,
+    CreateNode, CreateOperation, Envelope, FleetUnit, Helpers, NodeCommander, NodeParent, NodeUnit,
+    OperationDetail, OperationState, OperationSummary, OperationType, PagedEnvelope, Pagination,
+    PatchNode, RosterEnvelope, RosterReceipt, RosterUnits, UnitClassRef, UnitCommander,
+    UnitCommanderAssignment, UserSummary, Viewpoint,
 };
 
 /// How long one request may take. A register that hangs is a screen that never says what happened.
@@ -311,23 +313,61 @@ impl Client {
         )
     }
 
-    /// `POST /operations/{id}/units` — add hulls to the roster in one request. The batch screen
-    /// arrives with ticket 7; the client's verb is typed now.
+    /// `POST /operations/{id}/units` — add hulls to the roster in one request. `201` means at least
+    /// one was inserted and `200` means every one was already there; the receipt says which, and the
+    /// rows read it rather than guessing from the status.
     pub fn add_units(
         &mut self,
         operation: i64,
         units: &[i64],
-    ) -> Result<OperationDetail, WriteError> {
+    ) -> Result<(OperationDetail, RosterReceipt), WriteError> {
         let value = serde_json::to_value(RosterUnits {
             units: units.to_vec(),
         })
         .map_err(|_| WriteError::new("the roster change would not serialise"))?;
-        self.write(
+        let mut answer = self.write_raw(
             reqwest::Method::POST,
             &format!("/operations/{operation}/units"),
-            Some(value),
-            &[201],
-        )
+            Some(&value),
+        )?;
+        if answer.status == 401 {
+            self.refresh().map_err(WriteError::from_failure)?;
+            answer = self.write_raw(
+                reqwest::Method::POST,
+                &format!("/operations/{operation}/units"),
+                Some(&value),
+            )?;
+        }
+        roster_answer(answer)
+    }
+
+    /// `GET /units` — one page of the CMS fleet register. The filters are the route's query
+    /// parameters, not a filter over the page; the pagination block is required because a page that
+    /// cannot say which page it is is not a page.
+    pub fn fleet(&mut self, query: &FleetQuery) -> Result<FleetPage, Failure> {
+        let (units, pagination) = self.get_page::<Vec<FleetUnit>>("/units", &query.params())?;
+        Ok(FleetPage { units, pagination })
+    }
+
+    /// `GET /unit-classes` — the classes the fleet filter offers, in the vocabulary's own order. The
+    /// route is paginated; the sheet's select wants the whole vocabulary, up to a bounded walk.
+    pub fn unit_classes(&mut self) -> Result<Vec<UnitClassRef>, Failure> {
+        let mut classes = Vec::new();
+        for page in 1..=20 {
+            let (rows, pagination) = self.get_page::<Vec<UnitClassRef>>(
+                "/unit-classes",
+                &[
+                    ("page_size", "100".to_string()),
+                    ("page_number", page.to_string()),
+                    ("sort", "name".to_string()),
+                ],
+            )?;
+            classes.extend(rows);
+            if !pagination.has_next_page {
+                break;
+            }
+        }
+        Ok(classes)
     }
 
     /// `DELETE /operations/{id}/units` — remove hulls from the roster in one request.
@@ -499,6 +539,33 @@ impl Client {
         Ok(envelope.data)
     }
 
+    /// One GET whose answer carries a pagination block. The refresh rule is the same single retry.
+    fn get_page<T: DeserializeOwned>(
+        &mut self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<(T, Pagination), Failure> {
+        let mut answer = self.get_raw(path, query)?;
+        if answer.status == 401 {
+            self.refresh()?;
+            answer = self.get_raw(path, query)?;
+        }
+        if answer.status != 200 {
+            return Err(Failure::new(format!(
+                "the request was refused ({})",
+                answer.status
+            )));
+        }
+        let envelope: PagedEnvelope<T> = serde_json::from_str(&answer.body)
+            .map_err(|_| Failure::new("the answer was not the shape we read"))?;
+        let pagination = envelope.metadata.ok_or_else(|| {
+            Failure::new(
+                "the list carried no pagination: a page that cannot say which page it is is not a page",
+            )
+        })?;
+        Ok((envelope.data, pagination))
+    }
+
     fn get_raw(&self, path: &str, query: &[(&str, String)]) -> Result<Answer, Failure> {
         let response = self
             .agent
@@ -532,6 +599,20 @@ impl Client {
         self.refresh = Some(next);
         Ok(())
     }
+}
+
+/// The batch route's answer: `200` when every hull was already there, `201` when any was inserted.
+/// Both are successes; the receipt, not the status, says which hulls are which.
+fn roster_answer(answer: Answer) -> Result<(OperationDetail, RosterReceipt), WriteError> {
+    if !matches!(answer.status, 200 | 201) {
+        return Err(WriteError::from_answer(answer));
+    }
+    let envelope: RosterEnvelope = serde_json::from_str(&answer.body)
+        .map_err(|_| WriteError::new("the batch answer was not the shape we read"))?;
+    let receipt = envelope.metadata.ok_or_else(|| {
+        WriteError::new("the batch answer carried no receipt: the rows cannot say what was added")
+    })?;
+    Ok((envelope.data, receipt))
 }
 
 /// One request, and the answer's status and body — whatever the status.
@@ -602,6 +683,8 @@ pub struct WriteError {
     pub fields: BTreeMap<String, String>,
     /// Names a 409 carried outside `data.errors` (the advance's uncommanded hulls).
     pub details: Vec<String>,
+    /// The request may have landed and the answer been lost. Retry re-reads before writing again.
+    pub retryable: bool,
 }
 
 impl WriteError {
@@ -610,11 +693,17 @@ impl WriteError {
             message: message.into(),
             fields: BTreeMap::new(),
             details: Vec::new(),
+            retryable: false,
         }
     }
 
     fn from_failure(failure: Failure) -> Self {
-        Self::new(failure.message)
+        Self {
+            message: failure.message,
+            fields: BTreeMap::new(),
+            details: Vec::new(),
+            retryable: true,
+        }
     }
 
     fn from_answer(answer: Answer) -> Self {
@@ -663,13 +752,14 @@ impl WriteError {
             message,
             fields,
             details,
+            retryable: false,
         }
     }
 }
 
 impl From<Failure> for WriteError {
     fn from(failure: Failure) -> Self {
-        Self::new(failure.message)
+        Self::from_failure(failure)
     }
 }
 
@@ -748,6 +838,66 @@ mod tests {
             error.fields.get("state").map(String::as_str),
             Some("A state cannot be skipped.")
         );
+    }
+
+    #[test]
+    fn a_batch_answer_reads_201_and_200_and_keeps_the_receipt() {
+        let added = Answer::new(
+            201,
+            r#"{"status_code":201,"message":"Created","data":{"id":1,"name":"Op","code_name":"OP","state":"planning"},"metadata":{"added":[105,106],"already_present":[]}}"#
+                .to_string(),
+        );
+        let (detail, receipt) = roster_answer(added).expect("201 is a success");
+        assert_eq!(detail.id, 1);
+        assert_eq!(receipt.added, vec![105, 106]);
+        assert!(receipt.already_present.is_empty());
+
+        let repeated = Answer::new(
+            200,
+            r#"{"status_code":200,"message":"OK","data":{"id":1,"name":"Op","code_name":"OP","state":"planning"},"metadata":{"added":[],"already_present":[105]}}"#
+                .to_string(),
+        );
+        let (_, receipt) = roster_answer(repeated).expect("200 is a success");
+        assert!(receipt.added.is_empty());
+        assert_eq!(receipt.already_present, vec![105]);
+    }
+
+    #[test]
+    fn a_batch_400_names_units_n_and_writes_nothing() {
+        let answer = Answer::new(
+            400,
+            r#"{"status_code":400,"message":"Bad request","data":{"errors":{"units.1":"This unit does not exist."}}}"#
+                .to_string(),
+        );
+        let error = roster_answer(answer).expect_err("a 400 is a refusal");
+        assert_eq!(
+            error.fields.get("units.1").map(String::as_str),
+            Some("This unit does not exist.")
+        );
+        assert!(
+            !error.retryable,
+            "the server answered; that is not a lost answer"
+        );
+    }
+
+    #[test]
+    fn a_batch_answer_without_a_receipt_is_not_an_answer() {
+        let answer = Answer::new(
+            201,
+            r#"{"status_code":201,"message":"Created","data":{"id":1,"name":"Op","code_name":"OP","state":"planning"}}"#
+                .to_string(),
+        );
+        let error = roster_answer(answer).expect_err("the rows need the receipt");
+        assert!(error.message.contains("no receipt"));
+        assert!(!error.retryable);
+    }
+
+    #[test]
+    fn only_a_transport_failure_is_retryable() {
+        let transport = WriteError::from(Failure::new("could not reach the deployment"));
+        assert!(transport.retryable);
+        let refused = WriteError::new("the request was refused (409)");
+        assert!(!refused.retryable);
     }
 
     #[test]
