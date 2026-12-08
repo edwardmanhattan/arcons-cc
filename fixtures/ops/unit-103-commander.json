@@ -1,0 +1,24 @@
+{
+  "status_code": 200,
+  "message": "Successfull",
+  "data": [
+    {
+      "id_unit": 103,
+      "id_user": 16,
+      "user_name": "Kapten F.",
+      "from_at": "2026-11-20T08:00:00+07:00",
+      "assigned_by": 11,
+      "note": "Commanding",
+      "to_at": null
+    },
+    {
+      "id_unit": 103,
+      "id_user": 15,
+      "user_name": "Kapten E.",
+      "from_at": "2026-06-01T08:00:00+07:00",
+      "assigned_by": 11,
+      "note": "Previous",
+      "to_at": "2026-11-20T08:00:00+07:00"
+    }
+  ]
+}

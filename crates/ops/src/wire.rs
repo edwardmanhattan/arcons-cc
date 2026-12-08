@@ -165,6 +165,36 @@ pub struct RosterUnits {
     pub units: Vec<i64>,
 }
 
+/// `GET /units/{id}/commander` — every assignment, newest first. The current one is the entry with
+/// no `to_at`; an empty list is a hull that has never been commanded.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UnitCommander {
+    pub id_unit: i64,
+    pub id_user: i64,
+    pub user_name: String,
+    #[serde(default)]
+    pub from_at: Option<String>,
+    #[serde(default)]
+    pub assigned_by: Option<i64>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub to_at: Option<String>,
+}
+
+/// `PUT /units/{id}/commander` — one assignment in force.
+#[derive(Debug, Clone, Serialize)]
+pub struct UnitCommanderAssignment {
+    pub id_user: i64,
+    pub note: String,
+}
+
+/// `POST /operations/{id}/state` — one rung. The server decides whether the move is allowed.
+#[derive(Debug, Clone, Serialize)]
+pub struct OperationState {
+    pub state: String,
+}
+
 /// `GET /users` — the people a commander select offers. Only the fields the select reads are
 /// modelled; the contract sends a full account and unknown keys are ignored.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

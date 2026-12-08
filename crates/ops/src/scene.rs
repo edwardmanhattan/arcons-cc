@@ -1,13 +1,14 @@
 //! **The named states a capture renders** — the operations app's side of Rune's `AppSpec::scenes`.
 //!
 //! A scene is `&'static [(&'static str, fn(&mut State))]`, exactly as on the wall and the desk. The
-//! register, the brief, the chain editor and the commander picker are the screens so far; later
-//! tickets add readiness, the batch and execution.
+//! register, the brief, the chain editor, the commander picker and readiness are the screens so far;
+//! later tickets add the batch and execution.
 
 use arcons_cc::verify::Bounds;
 use serde::Deserialize;
 
 use crate::editor::Editor;
+use crate::readiness::{self, CommanderCache};
 use crate::register::{RegisterRow, branch_name, branch_options};
 use crate::ui::{Chain, CommanderPicker, CommanderTarget, Form, Screen, State};
 use crate::wire::{Envelope, Helpers, OperationSummary, OperationType, UserSummary};
@@ -22,6 +23,7 @@ pub const SCENES: &[Scene] = &[
     ("editor", editor),
     ("chain-edited", chain_edited),
     ("commander-picker", commander_picker),
+    ("readiness", readiness_scene),
 ];
 
 /// The fixture pinned to the Postman collection's operations examples. It is a **contract** fixture,
@@ -33,6 +35,8 @@ const HELPERS: &str = include_str!("../../../fixtures/ops/helpers.json");
 const TYPES: &str = include_str!("../../../fixtures/ops/operation-types.json");
 const OPERATION_1: &str = include_str!("../../../fixtures/ops/operation-1.json");
 const USERS: &str = include_str!("../../../fixtures/ops/users.json");
+const COMMANDER_103: &str = include_str!("../../../fixtures/ops/unit-103-commander.json");
+const COMMANDER_104: &str = include_str!("../../../fixtures/ops/unit-104-commander.json");
 
 /// The scenes' fixed sample. Every value is a value, not a reading: the capture is the same picture on
 /// every machine.
@@ -45,25 +49,27 @@ pub fn sample() -> State {
     // `placed / rostered`, pinned beside the contract fixture. The real window reads each detail; this
     // capture uses the numbers the register is meant to show, not a second parser.
     let counts = [
-        (1, (26, 31)),
-        (2, (18, 18)),
-        (3, (12, 12)),
-        (4, (4, 9)),
-        (5, (22, 22)),
-        (6, (0, 14)),
+        (1, (26, 31), 2),
+        (2, (18, 18), 0),
+        (3, (12, 12), 1),
+        (4, (4, 9), 0),
+        (5, (22, 22), 0),
+        (6, (0, 14), 3),
     ];
     let rows: Vec<RegisterRow> = operations
         .data
         .into_iter()
         .map(|summary| {
-            let placed = counts
+            let (placed, blocking) = counts
                 .iter()
-                .find(|(id, _)| *id == summary.id)
-                .map(|(_, counts)| *counts);
+                .find(|(id, _, _)| *id == summary.id)
+                .map(|(_, counts, blocking)| (Some(*counts), Some(*blocking)))
+                .unwrap_or((None, None));
             RegisterRow {
                 branch: branch_name(&summary, &helpers.data),
                 summary,
                 placed,
+                blocking,
             }
         })
         .collect();
@@ -102,7 +108,8 @@ fn editor(state: &mut State) {
     let detail = sample_detail();
     let id = detail.id;
     state.screen = Screen::Operation(id);
-    state.chain = Chain::Ready(Box::new(Editor::new(detail)));
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
     if let Chain::Ready(editor) = &mut state.chain {
         editor.select(4);
     }
@@ -117,7 +124,8 @@ fn chain_edited(state: &mut State) {
     crate::editor::reparent_node(&mut detail.nodes, 4, 3).expect("KRI X may move under Gugus 2");
     let id = detail.id;
     state.screen = Screen::Operation(id);
-    state.chain = Chain::Ready(Box::new(Editor::new(detail)));
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
     if let Chain::Ready(editor) = &mut state.chain {
         editor.select(6);
     }
@@ -130,6 +138,7 @@ fn commander_picker(state: &mut State) {
     let detail = sample_detail();
     state.screen = Screen::Operation(1);
     state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
     if let Chain::Ready(editor) = &mut state.chain {
         editor.select(2);
     }
@@ -139,6 +148,37 @@ fn commander_picker(state: &mut State) {
     state.picker_offset = arcons_cc::tokens::OPS_PICKER_OFFSET;
     state.commander_line = crate::editor::classify_commander(&detail.nodes, 2, 11).line;
     state.picker = Some(picker);
+}
+
+/// The readiness panel over the recorded detail: KRI W is uncommanded and unplaced, KRI Z is
+/// unplaced but commanded. The panel shows both facts in their own lists.
+fn readiness_scene(state: &mut State) {
+    *state = sample();
+    let detail = sample_detail();
+    state.screen = Screen::Operation(1);
+    state.chain = Chain::Ready(Box::new(Editor::new(detail.clone())));
+    state.readiness = Some(readiness_for(&detail));
+    state.readiness_open = true;
+    if let Chain::Ready(editor) = &mut state.chain {
+        editor.select(1);
+    }
+}
+
+/// The fixture's commander cache: 103 has a current appointment, 104 has never been commanded.
+pub fn sample_cache() -> CommanderCache {
+    let history_103: Envelope<Vec<crate::wire::UnitCommander>> =
+        serde_json::from_str(COMMANDER_103).expect("the 103 commander fixture is an envelope");
+    let history_104: Envelope<Vec<crate::wire::UnitCommander>> =
+        serde_json::from_str(COMMANDER_104).expect("the 104 commander fixture is an envelope");
+    let mut cache = CommanderCache::default();
+    cache.put(103, readiness::current(&history_103.data));
+    cache.put(104, readiness::current(&history_104.data));
+    cache
+}
+
+/// Readiness for a fixture detail through [`sample_cache`].
+pub fn readiness_for(detail: &crate::wire::OperationDetail) -> readiness::Readiness {
+    readiness::from_cache(detail, &sample_cache())
 }
 
 /// The user vocabulary the commander picker offers. Pinned to the contract like the operations.
@@ -156,7 +196,7 @@ pub fn state_for(name: &str) -> Option<State> {
     Some(state)
 }
 
-/// The capture bounds for a scene. No ops scene has needed an exception yet, so all five take the
+/// The capture bounds for a scene. No ops scene has needed an exception yet, so all six take the
 /// wall's ordinary defaults; when a CI run measures one, its number goes here beside the scene list
 /// it describes.
 pub fn bounds(_name: &str) -> Bounds {

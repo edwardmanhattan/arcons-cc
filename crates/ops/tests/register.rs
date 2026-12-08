@@ -150,12 +150,13 @@ fn the_operation_types_fixture_is_the_seven_joint_types() {
 
 #[test]
 fn the_scene_lists_the_register_and_builds_six_rows() {
-    assert_eq!(scene::SCENES.len(), 5);
+    assert_eq!(scene::SCENES.len(), 6);
     assert_eq!(scene::SCENES[0].0, "register");
     assert_eq!(scene::SCENES[1].0, "new-operation");
     assert_eq!(scene::SCENES[2].0, "editor");
     assert_eq!(scene::SCENES[3].0, "chain-edited");
     assert_eq!(scene::SCENES[4].0, "commander-picker");
+    assert_eq!(scene::SCENES[5].0, "readiness");
     let state = scene::state_for("register").expect("the register scene");
     assert_eq!(state.rows.len(), 6);
     assert!(state.booted, "a capture must not start a network thread");
@@ -203,6 +204,9 @@ fn the_ops_client_has_only_the_named_write() {
         "pub fn remove_units(",
         "pub fn remove_unit(",
         "pub fn users(",
+        "pub fn unit_commanders(",
+        "pub fn appoint_unit_commander(",
+        "pub fn advance_operation(",
     ] {
         assert!(
             source.contains(present),

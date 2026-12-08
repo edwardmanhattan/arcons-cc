@@ -270,6 +270,8 @@ them from the wire without changing a type; the shapes are the contract's.
 | `operation-types.json` | `GET /operation-types` — seven seeded joint types; the create form's lookup |
 | `helpers.json` | `GET /helpers` — the service branches the register's branch labels use |
 | `users.json` | `GET /users?search=` — the six people the commander picker offers, with rank and NRP; the fixture's node commanders are ids 11–15, and 16 commands nothing |
+| `unit-103-commander.json` | `GET /units/103/commander` — newest first, open then closed; the current appointment is the entry with no `to_at` |
+| `unit-104-commander.json` | `GET /units/104/commander` — an empty history, the hull that has never been commanded |
 
 `golden/ops/chain-edited.png` is the editor after a placement and a re-parent: `KRI Z` fills the
 empty root slot and `KRI X` moves from `Gugus 1` to `Gugus 2`, using the same model functions the
@@ -280,6 +282,10 @@ request.
 selected: the candidate commands an ancestor, so the tree lights `Operasi Gabungan → Gugus 1` and
 the dialog sits to the right of it. The candidate list includes free, on-chain and elsewhere people;
 the elsewhere rows are dimmed and name the branch they command.
+
+`golden/ops/readiness.png` is the readiness panel over the recorded detail: `KRI W` is in **MUST
+FIX** (never commanded) and both unplaced hulls are in **CAN WAIT**; `KRI Z` is commanded but still
+advisory. The register's `READY` column uses the same cache and the same counts.
 
 `golden/ops/<scene>.png` is compared the same way as the wall's: through
 `arcons_cc::verify::compare`, with the ops scene's bounds, and only by a human running

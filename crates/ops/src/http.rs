@@ -19,8 +19,8 @@ use serde::de::DeserializeOwned;
 use crate::deployment::Deployment;
 use crate::wire::{
     CreateNode, CreateOperation, Envelope, Helpers, NodeCommander, NodeParent, NodeUnit,
-    OperationDetail, OperationSummary, OperationType, PatchNode, RosterUnits, UserSummary,
-    Viewpoint,
+    OperationDetail, OperationState, OperationSummary, OperationType, PatchNode, RosterUnits,
+    UnitCommander, UnitCommanderAssignment, UserSummary, Viewpoint,
 };
 
 /// How long one request may take. A register that hangs is a screen that never says what happened.
@@ -363,6 +363,50 @@ impl Client {
         )
     }
 
+    /// `GET /units/{id}/commander` — every assignment, newest first.
+    pub fn unit_commanders(&mut self, unit: i64) -> Result<Vec<UnitCommander>, Failure> {
+        self.get(&format!("/units/{unit}/commander"))
+    }
+
+    /// `PUT /units/{id}/commander` — close the current appointment and open the new one. The
+    /// answer is the assignment now in force.
+    pub fn appoint_unit_commander(
+        &mut self,
+        unit: i64,
+        user: i64,
+        note: &str,
+    ) -> Result<UnitCommander, WriteError> {
+        let value = serde_json::to_value(UnitCommanderAssignment {
+            id_user: user,
+            note: note.to_string(),
+        })
+        .map_err(|_| WriteError::new("the appointment would not serialise"))?;
+        self.write_value(
+            reqwest::Method::PUT,
+            &format!("/units/{unit}/commander"),
+            Some(value),
+            &[200],
+        )
+    }
+
+    /// `POST /operations/{id}/state` — the whole operation in its new state.
+    pub fn advance_operation(
+        &mut self,
+        operation: i64,
+        state: &str,
+    ) -> Result<OperationDetail, WriteError> {
+        let value = serde_json::to_value(OperationState {
+            state: state.to_string(),
+        })
+        .map_err(|_| WriteError::new("the state would not serialise"))?;
+        self.write(
+            reqwest::Method::POST,
+            &format!("/operations/{operation}/state"),
+            Some(value),
+            &[200],
+        )
+    }
+
     /// `GET /users?search=` — the people the commander select offers.
     pub fn users(&mut self, search: &str) -> Result<Vec<UserSummary>, Failure> {
         self.get_query(
@@ -384,6 +428,16 @@ impl Client {
         body: Option<serde_json::Value>,
         success: &[u16],
     ) -> Result<OperationDetail, WriteError> {
+        self.write_value(method, path, body, success)
+    }
+
+    fn write_value<T: DeserializeOwned>(
+        &mut self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+        success: &[u16],
+    ) -> Result<T, WriteError> {
         let mut answer = self.write_raw(method.clone(), path, body.as_ref())?;
         if answer.status == 401 {
             self.refresh().map_err(WriteError::from_failure)?;
@@ -392,8 +446,8 @@ impl Client {
         if !success.contains(&answer.status) {
             return Err(WriteError::from_answer(answer));
         }
-        let envelope: Envelope<OperationDetail> = serde_json::from_str(&answer.body)
-            .map_err(|_| WriteError::new("the operation was not the shape we read"))?;
+        let envelope: Envelope<T> = serde_json::from_str(&answer.body)
+            .map_err(|_| WriteError::new("the answer was not the shape we read"))?;
         Ok(envelope.data)
     }
 
@@ -546,6 +600,8 @@ fn agent() -> Result<reqwest::blocking::Client, Failure> {
 pub struct WriteError {
     pub message: String,
     pub fields: BTreeMap<String, String>,
+    /// Names a 409 carried outside `data.errors` (the advance's uncommanded hulls).
+    pub details: Vec<String>,
 }
 
 impl WriteError {
@@ -553,6 +609,7 @@ impl WriteError {
         Self {
             message: message.into(),
             fields: BTreeMap::new(),
+            details: Vec::new(),
         }
     }
 
@@ -579,7 +636,34 @@ impl WriteError {
                 }
             }
         }
-        Self { message, fields }
+        let mut details = Vec::new();
+        if let Some(data) = value.get("data") {
+            if let Some(array) = data.as_array() {
+                for item in array {
+                    if let Some(name) = item.as_str() {
+                        details.push(name.to_string());
+                    } else if let Some(name) = item.get("name").and_then(serde_json::Value::as_str)
+                    {
+                        details.push(name.to_string());
+                    }
+                }
+            }
+            if let Some(array) = data
+                .get("uncommanded")
+                .and_then(serde_json::Value::as_array)
+            {
+                for item in array {
+                    if let Some(name) = item.as_str() {
+                        details.push(name.to_string());
+                    }
+                }
+            }
+        }
+        Self {
+            message,
+            fields,
+            details,
+        }
     }
 }
 
@@ -642,6 +726,28 @@ mod tests {
         ));
         assert_eq!(missing.message, "Not Found");
         assert!(missing.fields.is_empty());
+    }
+
+    #[test]
+    fn a_409_keeps_the_uncommanded_hulls_and_a_400_keeps_state() {
+        let answer = Answer::new(
+            409,
+            r#"{"status_code":409,"message":"Conflict","data":{"uncommanded":["KRI W","KRI Z"]}}"#
+                .to_string(),
+        );
+        let error = WriteError::from_answer(answer);
+        assert_eq!(error.details, vec!["KRI W", "KRI Z"]);
+
+        let answer = Answer::new(
+            400,
+            r#"{"status_code":400,"message":"Bad request","data":{"errors":{"state":"A state cannot be skipped."}}}"#
+                .to_string(),
+        );
+        let error = WriteError::from_answer(answer);
+        assert_eq!(
+            error.fields.get("state").map(String::as_str),
+            Some("A state cannot be skipped.")
+        );
     }
 
     #[test]

@@ -157,6 +157,9 @@ pub const OPS_SELECT_RING: f32 = 2.0;
 pub const OPS_DIALOG_W: f32 = 460.0;
 pub const OPS_PICKER_W: f32 = 560.0;
 pub const OPS_PICKER_LIST_H: f32 = 360.0;
+/// The readiness panel and each of its two lists.
+pub const OPS_READINESS_W: f32 = 560.0;
+pub const OPS_READINESS_LIST_H: f32 = 170.0;
 /// The capture shifts the movable picker right so the tree's lit line stays visible beside it.
 pub const OPS_PICKER_OFFSET: [f32; 2] = [300.0, 0.0];
 pub const OPS_MENU_W: f32 = 190.0;
