@@ -13,7 +13,7 @@ lockfile unnamed.
 
 | component | licence | what it is |
 | --- | --- | --- |
-| **Rune** (`rune`, `rune-kit`, and the crates it is built from: `rune-core`, `rune-text`, `rune-edit`, `rune-gpu`, `rune-image`, `rune-media`, `rune-spell`, `rune-justify`) | MIT, © 2026 Anomaly | The UI framework. <https://github.com/anomalyco/rune>, pinned to rev `1bded156c8a36e2ccf050fa8725aa518482984fa`. Vendored before release; the full licence text then lives at `vendor/rune/LICENSE`. The seven crate names arrived with the `#247` rev bump: Rune's sources are split into them, all still MIT and all still part of Rune. `rune-justify`, Rune's total-fit justification, joined at the `#344` bump. The `#280` bump renamed the fork of `tiny-skia-path` below; the rest of the split is unchanged. |
+| **Rune** (`rune`, `rune-kit`, and the crates it is built from: `rune-core`, `rune-text`, `rune-edit`, `rune-gpu`, `rune-image`, `rune-media`, `rune-spell`, `rune-justify`) | MIT, © 2026 Anomaly | The UI framework. <https://github.com/anomalyco/rune>, pinned to rev `f283329b6dccddb8ba5f14e410a44761e273191f`. Vendored before release; the full licence text then lives at `vendor/rune/LICENSE`. The seven crate names arrived with the `#247` rev bump: Rune's sources are split into them, all still MIT and all still part of Rune. `rune-justify`, Rune's total-fit justification, joined at the `#344` bump. The `#280` bump renamed the fork of `tiny-skia-path` below; the rest of the split is unchanged. |
 | **rune-tiny-skia-path** 0.11.4 | BSD-3-Clause, © 2011 Google Inc. and © 2020 Yevhenii Reizner | Rune's fork of `tiny-skia-path`, renamed from `tiny-skia-path` by the `#280` rev bump. It ships inside Rune's tree (not in `vendor/`), and its licence text is `rune-tiny-skia-path/LICENSE` there. |
 | **winit** 0.30.13 (vendored) | Apache-2.0 OR MIT | Window, input and the event loop. Not the wall's dependency: it is Rune's, copied so Rune's macOS input-method path compiles — `vendor/README.md`. Licence text at `vendor/winit/LICENSE`. |
 | **wgpu-hal** 30.0.1 (vendored) | Apache-2.0 OR MIT | The GPU backend under `wgpu`. Not the wall's dependency either: Rune's DX12 partial presents live in its patched copy, and Rune does not compile on Windows without it — `vendor/README.md`. |
@@ -94,6 +94,7 @@ Pulled in through Rune's audio features (Ogg/WebM), not used by this app directl
 | crate | licence |
 | --- | --- |
 | `symphonia`, `symphonia-core`, `symphonia-codec-vorbis`, `symphonia-format-ogg`, `symphonia-format-mkv`, `symphonia-metadata`, `symphonia-utils-xiph` 0.5.5 | MPL-2.0 |
+| `symphonia-bundle-flac`, `symphonia-bundle-mp3`, `symphonia-codec-aac`, `symphonia-codec-pcm`, `symphonia-format-isomp4`, `symphonia-format-riff` 0.5.5 | MPL-2.0 |
 | `opuscule` 0.2.2 | MPL-2.0 |
 | `spellbook` 0.4.2 | MPL-2.0 |
 | `downloader` 0.2.8 | LGPL-3.0-or-later |
