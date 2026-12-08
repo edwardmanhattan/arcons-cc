@@ -7,8 +7,8 @@ Nothing in this directory is re-exported as our API: the code is upstream's, the
 
 **The Rune copies are the rev's list, not ours.** `scripts/vendor-patches.sh` reads `[patch.crates-io]` from the
 manifest at the pinned rev and copies every crate it names — two when `#185` started this, six at `d0eaf332`, six at
-`2899b3d3`, eight at `4918969f` (`naga` and `accesskit_atspi_common` joined), **nine at `1bded156`** (`accesskit_unix`
-joined). A crate
+`2899b3d3`, eight at `4918969f` (`naga` and `accesskit_atspi_common` joined), nine at `1bded156` (`accesskit_unix`
+joined), and **nine at `f283329b`**. A crate
 listed there that this file does not have a `[patch.crates-io]` line for is a run that fails with the lines to add; a
 crate we carry that the rev has stopped patching is a run that fails with the three things to delete. The alternative,
 a `CRATES` array in the script, is what let the `#185` bump carry two of that rev's four patches without anything going
@@ -81,9 +81,9 @@ before the wall can draw there.
 
 ## `winit` — Rune's copy, because a dependency's patch cannot reach us (#185)
 
-Copied from Rune's own `vendor/winit` at the rev `Cargo.toml` pins (`1bded156`): winit 0.30.13 as published, plus
-Rune's `vendor/winit.patch` — 98 files, 7,860 lines (sixteen files, 617 lines at `d0eaf332`; 43 files, 2,652 lines at
-`4918969f`). It is applied through `[patch.crates-io]` in **our** root `Cargo.toml`, and re-made by
+Copied from Rune's own `vendor/winit` at the rev `Cargo.toml` pins (`f283329b`): winit 0.30.13 as published, plus
+Rune's `vendor/winit.patch` — 100 files, 8,028 lines (sixteen files, 617 lines at `d0eaf332`; 43 files, 2,652 lines at
+`4918969f`; 98 files, 7,860 at `1bded156`). It is applied through `[patch.crates-io]` in **our** root `Cargo.toml`, and re-made by
 `scripts/vendor-patches.sh`, which takes the copy and the patch from the pinned rev.
 
 **Why.** From `#791` on, `rune`'s macOS path calls `winit::platform::macos::{set_ime_text, take_ime_clauses,
@@ -109,7 +109,8 @@ together.
 ## `wgpu-hal` — Rune's copy, for the same reason as `winit` (#185)
 
 Copied from Rune's `vendor/wgpu-hal` at the rev `Cargo.toml` pins: wgpu-hal 30.0.1 as published, plus Rune's
-`vendor/wgpu-hal.patch` — 21 files, 3,784 lines (eight files, 440 lines at `d0eaf332`; 19 files, 2,884 at `4918969f`).
+`vendor/wgpu-hal.patch` — 22 files, 5,264 lines (eight files, 440 lines at `d0eaf332`; 19 files, 2,884 at
+`4918969f`; 21 files, 3,784 at `1bded156`).
 Applied through our own `[patch.crates-io]`, re-made by `scripts/vendor-patches.sh`.
 
 **Why.** Rune's DX12 backend calls `Surface::set_present_rects` — `Present1`'s dirty rectangles on a sequential
@@ -188,7 +189,7 @@ script will not let the line outlive the rev's list.
 ## `parley_engine` — Rune's copy, and the crate that made this rev resolvable at all (#247)
 
 Copied from Rune's `vendor/parley_engine` at the rev `Cargo.toml` pins: parley_engine 0.12.0 as published, plus Rune's
-`vendor/parley_engine.patch` — ten files, 778 lines (708 at `4918969f`). Applied through our own `[patch.crates-io]`,
+`vendor/parley_engine.patch` — ten files, 994 lines (708 at `4918969f`; 778 at `1bded156`). Applied through our own `[patch.crates-io]`,
 re-made by `scripts/vendor-patches.sh`.
 
 **Why.** Two reasons, and the first is why the pin could move at all. `#861` added

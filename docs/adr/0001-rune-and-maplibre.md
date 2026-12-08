@@ -897,3 +897,48 @@ drops `swash` and `yazi`. None is copyleft; all are named in `THIRD-PARTY-NOTICE
 **What could not be run here.** The vendored `winit`, `wgpu-hal`, `sctk-adwaita` and `accesskit` copies compile on
 macOS and Windows only, in CI's `check` and `map` jobs. `map (windows-latest)` remains red for the parked reason in
 #228, and that red predates this bump.
+
+### Taken: `1bded156` → `f283329b` — 292 commits in three days, one caret phase (#346)
+
+`dev` stood at `f283329b6dccddb8ba5f14e410a44761e273191f` (`#4289`, 2026-12-08) when #346 was taken: **292 commits**
+past the pin `1bded156c8a36e2ccf050fa8725aa518482984fa` (`#3764`, 2026-12-05). Both `rune` and `rune-kit` move to it,
+and the workspace compiles with nothing in `src/`, `crates/desk/` or `crates/ops/` touched. The range is the usual
+mix of platform fixes and additive `rune-kit` work; taking it now keeps the next bump a review rather than a jump.
+
+**The API audit found no break on our surface.** Every API the three binaries call still exists with the same shape.
+The additions we read and deliberately do not adopt in this bump are the new `rune-kit` primitives (Sheet, SwipeRow,
+NavigationStack, ShortcutRecorder, TextField, ColorPicker), `Kit::with_text_scale`, `TextRole`, `Menu::boundary`,
+`Popover` trigger/overlay splitting, `Select::options`, and the media and live-shape APIs: none is needed by the wall,
+the desk or the ops app, and adopting one is its own change.
+
+**The vendor set stays nine, and the rev's copies moved.** The first `cargo check` failed inside `rune-text`'s shape
+path with `cannot find function with_no_wrap_analysis in crate parley_engine`; `scripts/vendor-patches.sh` re-made
+the set from the new rev:
+
+- **`parley_engine`** — ten files/778 lines → **ten files/994**. The new `rune-text` calls `with_no_wrap_analysis`
+  for the no-wrap shaping fast path; the published engine does not have it.
+- **`wgpu-hal`** — 21 files/3,784 → **22 files/5,264**. The DX12 adapter/LUID and command changes (`#4289`, `#4281`)
+  and the Metal device changes are the additions.
+- **`winit`** — 98 files/7,860 → **100 files/8,028**. The Windows event-loop and keyboard changes (`#4286`, `#4285`)
+  are the additions.
+- The other six — `naga` (1/157), `sctk-adwaita` (7/1,138), `accesskit_windows` (6/2,185),
+  `accesskit_atspi_common` (1/446), `accesskit_unix` (3/121) and `accesskit_macos` (7/1,589) — are byte-identical to
+  the copies at `1bded156`.
+
+**What moved the pixels: `56ed47d49` (#3959).** `CaretStyle` gives the text caret configurable geometry and a smooth
+pulse. The capture clock is fixed at two seconds, and the new pulse phase leaves the caret off at that instant in
+`workspaces-rename-hidden`: the golden draws a 2×13 caret, the capture does not. The text is unmoved. Everything else
+is byte-for-byte: all 54 wall scenes but that one, all 5 desk scenes and all 9 ops scenes matched their goldens. The
+one caret capture was read, the phase accepted, and **that golden was regenerated from the reviewed capture** with
+`scripts/capture.sh --update-goldens workspaces-rename-hidden`, by hand. No bound moved.
+
+**The lockfile.** The Rune revs move; `svgtypes` 0.15.3 → 0.16.2, `usvg` 0.45.1 → 0.50.0 and `tiny-skia` /
+`tiny-skia-path` 0.11.4 → 0.12.0 arrive under `rune-image` (Rune's own `rune-tiny-skia-path` fork stays at 0.11.4
+inside its tree). The audio stack gains six MPL-2.0 crates — `symphonia-bundle-flac`, `symphonia-bundle-mp3`,
+`symphonia-codec-aac`, `symphonia-codec-pcm`, `symphonia-format-isomp4`, `symphonia-format-riff` 0.5.5 — whose rows
+are added to `THIRD-PARTY-NOTICES.md`; `xkbcommon` and `xmlwriter` drop out. No direct dependency and no copyleft
+crate beyond the already-named Rune audio set.
+
+**What could not be run here.** The vendored `winit`, `wgpu-hal`, `sctk-adwaita` and `accesskit` copies compile on
+macOS and Windows only, in CI's `check` and `map` jobs. This machine checks Linux; the platform jobs are the proof
+for the rest.
