@@ -77,6 +77,9 @@ scripts/build-debian.sh          # dist/: the wall and the desk, release with th
 
 ## Rules that are not preferences
 
+- **The deslop lens is a review prompt, not a gate.** Run `deslop-please` by hand against one module,
+  never from `scripts/verify.sh`; the invocation and the accepted exceptions are in
+  [`docs/deslop.md`](docs/deslop.md).
 - **The UI thread never blocks.** Reads (`src/data`), the socket (`src/live`) and the map
   (`src/map`) each own a thread; the view loop gets messages. A blocking call in `view` freezes the
   wall forever, not for a moment.
