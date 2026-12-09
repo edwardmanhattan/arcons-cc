@@ -5674,6 +5674,15 @@ pub fn golden_bounds(scene: &str) -> Bounds {
         // **A moved feed is the same nine rows of 12 pt text** (#140): CI's lavapipe measured 791
         // one-step pixels there, the newsroom scenes' class of rounding.
         | "workspaces-moved" => Bounds::new(2, 200, 1_200),
+        // **The Linux subpixel text** (#365): `d0c63fe0c` moved glyph edges by one step, and on the
+        // ops commander picker's two highlighted rows the row tint follows by one step across the
+        // rows. CI's lavapipe measured `panes-drag` at 812, `add-hulls` at 652 and
+        // `commander-picker` at 59,712 one-step pixels (the candidate rows' full tint). Each
+        // allowance is the measurement plus about half; the change budget stays the ordinary 200,
+        // so a row that moves is still red.
+        "panes-drag" => Bounds::new(2, 200, 1_200),
+        "add-hulls" => Bounds::new(2, 200, 1_000),
+        "commander-picker" => Bounds::new(2, 200, 90_000),
         _ => DEFAULT_BOUNDS,
     }
 }
